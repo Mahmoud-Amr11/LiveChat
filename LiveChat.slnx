@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/LiveChat.Api/LiveChat.Api.csproj" Id="e41e1ba1-2542-4cb1-8572-c7778d091d3f" />
     <Project Path="src/LiveChat.Application/LiveChat.Application.csproj" />
     <Project Path="src/LiveChat.Domain/LiveChat.Domain.csproj" />
     <Project Path="src/LiveChat.Infrastructure/LiveChat.Infrastructure.csproj" />
