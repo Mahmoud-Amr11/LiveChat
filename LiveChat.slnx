@@ -1,0 +1,7 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/LiveChat.Application/LiveChat.Application.csproj" />
+    <Project Path="src/LiveChat.Domain/LiveChat.Domain.csproj" />
+    <Project Path="src/LiveChat.Infrastructure/LiveChat.Infrastructure.csproj" />
+  </Folder>
+</Solution>
