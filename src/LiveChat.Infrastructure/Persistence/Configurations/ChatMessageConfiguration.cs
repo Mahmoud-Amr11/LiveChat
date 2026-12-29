@@ -64,9 +64,9 @@ namespace LiveChat.Infrastructure.Persistence.Configurations
 
 
             builder.HasOne<ApplicationUser>()
-                .WithMany()
-                .HasForeignKey(x => x.SenderUserId)
-                .OnDelete(DeleteBehavior.SetNull);
+               .WithMany()
+               .HasForeignKey(x => x.SenderUserId)
+               .OnDelete(DeleteBehavior.Restrict);
 
 
             builder.HasMany(x => x.Attachments)

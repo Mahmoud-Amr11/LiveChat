@@ -1,9 +1,15 @@
-﻿using LiveChat.Infrastructure.Identity;
+﻿using LiveChat.Application.Authentication.Interfaces;
+using LiveChat.Infrastructure.Identity;
 using LiveChat.Infrastructure.Persistence;
+using LiveChat.Infrastructure.Security;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.IdentityModel.Tokens;
+using System.IdentityModel.Tokens.Jwt;
+using System.Text;
 namespace LiveChat.Infrastructure
 {
     public static class DependencyInjection
@@ -17,27 +23,97 @@ namespace LiveChat.Infrastructure
         }
         private static IServiceCollection AddPersistence(this IServiceCollection services, IConfiguration configuration)
         {
-            services.AddDbContext<ApplicationDbContext>((serviceProvider, options) =>
-            {
-                options.UseSqlServer(configuration.GetConnectionString("DefaultConnection"));
+            var connectionString =
+                 configuration.GetConnectionString("DefaultConnection");
 
+            if (string.IsNullOrWhiteSpace(connectionString))
+            {
+                throw new InvalidOperationException(
+                    "Database connection string is missing.");
+            }
+
+            services.AddDbContext<ApplicationDbContext>(options =>
+            {
+                options.UseSqlServer(connectionString);
             });
+
             return services;
+
+
         }
 
 
         private static IServiceCollection AddIdentity(this IServiceCollection services, IConfiguration configuration)
         {
-            services.AddIdentity<ApplicationUser, IdentityRole>(options =>
+            services.AddIdentity<ApplicationUser, IdentityRole<Guid>>(options =>
             {
-                options.SignIn.RequireConfirmedAccount = true;
+                options.User.RequireUniqueEmail = true;
+
+                options.Password.RequiredLength = 6;
+                options.Password.RequiredUniqueChars = 1;
+
+                options.Password.RequireDigit = false;
+                options.Password.RequireLowercase = false;
+                options.Password.RequireUppercase = false;
+                options.Password.RequireNonAlphanumeric = false;
                 options.User.RequireUniqueEmail = true;
                 options.Lockout.MaxFailedAccessAttempts = 4;
                 options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(1);
             })
                 .AddEntityFrameworkStores<ApplicationDbContext>()
                 .AddDefaultTokenProviders();
+
+
+            var jwtOptions = configuration
+                .GetSection(JwtOptions.SectionName)
+                .Get<JwtOptions>()
+                ?? throw new InvalidOperationException("JWT configuration is missing.");
+
+            if (string.IsNullOrWhiteSpace(jwtOptions.SecretKey) ||
+                Encoding.UTF8.GetByteCount(jwtOptions.SecretKey) < 32)
+            {
+                throw new InvalidOperationException(
+                    "JWT SecretKey must be at least 32 bytes.");
+            }
+
+            services.Configure<JwtOptions>(
+                configuration.GetSection(JwtOptions.SectionName));
+
+
+            services.AddAuthentication(
+                JwtBearerDefaults.AuthenticationScheme)
+                .AddJwtBearer(options =>
+                {
+                    options.MapInboundClaims = false;
+
+                    options.TokenValidationParameters = new TokenValidationParameters
+                    {
+                        ValidateIssuer = true,
+                        ValidIssuer = jwtOptions.Issuer,
+
+                        ValidateAudience = true,
+                        ValidAudience = jwtOptions.Audience,
+
+                        ValidateLifetime = true,
+
+                        ValidateIssuerSigningKey = true,
+
+                        IssuerSigningKey = new SymmetricSecurityKey(
+                            Encoding.UTF8.GetBytes(jwtOptions.SecretKey)),
+
+                        NameClaimType = JwtRegisteredClaimNames.Name,
+                        RoleClaimType = "role",
+
+                        ClockSkew = TimeSpan.FromSeconds(30)
+                    };
+                });
+
+            services.AddAuthorization();
+            services.AddHostedService<IdentityRoleSeeder>();
+            services.AddScoped<JwtTokenGenerator>();
+            services.AddScoped<IAuthService, AuthService>();
             return services;
+
         }
     }
 }
