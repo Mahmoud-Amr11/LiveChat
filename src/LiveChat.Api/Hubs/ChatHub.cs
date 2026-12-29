@@ -1,4 +1,5 @@
 ﻿
+using LiveChat.Api.Presence;
 using LiveChat.Application.Authentication;
 using LiveChat.Application.ChatMessages.Interfaces;
 using LiveChat.Application.ChatSessions.Interfaces;
@@ -20,13 +21,16 @@ namespace LiveChat.Api.Hubs
 
         private readonly IChatSessionAccessService _accessService;
         private readonly IChatMessageService _messageService;
+        private readonly IOnlineUsersTracker _onlineUsersTracker;
 
         public ChatHub(
             IChatSessionAccessService accessService,
-            IChatMessageService messageService)
+            IChatMessageService messageService,
+            IOnlineUsersTracker onlineUsersTracker)
         {
             _accessService = accessService;
             _messageService = messageService;
+            _onlineUsersTracker = onlineUsersTracker;
         }
 
         public static string GetSessionGroupName(Guid chatSessionId)
@@ -36,15 +40,70 @@ namespace LiveChat.Api.Hubs
 
         public override async Task OnConnectedAsync()
         {
-            if (Context.User?.IsInRole(AppRoles.Admin) == true)
+            var user = Context.User;
+
+            if (user?.IsInRole(AppRoles.Admin) == true)
             {
                 await Groups.AddToGroupAsync(
                     Context.ConnectionId,
                     AdminsGroupName,
                     Context.ConnectionAborted);
+
+                // Send the current online users to this Admin.
+                await Clients.Caller.SendAsync(
+                    "OnlineUsersSnapshot",
+                    _onlineUsersTracker.GetOnlineUsers(),
+                    Context.ConnectionAborted);
+            }
+            else if (user?.IsInRole(AppRoles.User) == true)
+            {
+                var sender = GetCurrentSender();
+
+                var displayName = user.FindFirstValue(
+                    JwtRegisteredClaimNames.Name) ?? "User";
+
+                var email = user.FindFirstValue(
+                    JwtRegisteredClaimNames.Email) ?? string.Empty;
+
+                var result = _onlineUsersTracker.AddConnection(
+                    sender.UserId,
+                    Context.ConnectionId,
+                    displayName,
+                    email);
+
+                // Notify Admins only on the first active connection.
+                if (result.BecameOnline)
+                {
+                    await Clients.Group(AdminsGroupName).SendAsync(
+                        "UserOnline",
+                        result.User,
+                        Context.ConnectionAborted);
+                }
             }
 
             await base.OnConnectedAsync();
+        }
+
+        public override async Task OnDisconnectedAsync(Exception? exception)
+        {
+            if (Context.User?.IsInRole(AppRoles.User) == true)
+            {
+                var sender = GetCurrentSender();
+
+                var becameOffline = _onlineUsersTracker.RemoveConnection(
+                    sender.UserId,
+                    Context.ConnectionId);
+
+                // Notify Admins only after the last tab disconnects.
+                if (becameOffline)
+                {
+                    await Clients.Group(AdminsGroupName).SendAsync(
+                        "UserOffline",
+                        sender.UserId);
+                }
+            }
+
+            await base.OnDisconnectedAsync(exception);
         }
 
         public async Task JoinChatSession(Guid chatSessionId)

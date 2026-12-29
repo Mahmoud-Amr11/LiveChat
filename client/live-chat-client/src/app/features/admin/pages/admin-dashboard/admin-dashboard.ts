@@ -21,7 +21,8 @@ import { ChatSessionApiService } from '../../data-access/chat-session-api.servic
 
 import {
     ChatSession,
-    ChatMessage
+    ChatMessage,
+    OnlineUserPresence
 } from '../../models/chat-session.models';
 
 @Component({
@@ -43,6 +44,8 @@ export class AdminDashboard implements OnInit {
     readonly adminId = this.admin?.userId ?? '';
 
     readonly sessions = signal<ChatSession[]>([]);
+    readonly onlineUsers = signal<OnlineUserPresence[]>([]);
+
     readonly selectedSession = signal<ChatSession | null>(null);
     readonly messages = signal<ChatMessage[]>([]);
     readonly messageText = signal('');
@@ -78,23 +81,31 @@ export class AdminDashboard implements OnInit {
         )
     );
 
-
     ngOnInit(): void {
-        // Connect immediately so the Admin receives new session events.
+
+        // Ensure Admin is connected to SignalR.
         void this.realtime.connect().catch(error => {
             console.error('SignalR connection failed:', error);
+
             this.errorMessage.set(
                 'Live updates are unavailable. Please refresh the page.'
             );
         });
 
-        // Initial loading.
         this.loadSessions();
+
+        // Keep the online users list synchronized.
+        this.realtime.onlineUsers$
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe(users => {
+                this.onlineUsers.set(users);
+            });
 
         // A User opened a new chat.
         this.realtime.sessionCreated$
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe(session => {
+
                 this.sessions.update(current => {
                     const exists = current.some(
                         item => item.id === session.id
@@ -114,6 +125,7 @@ export class AdminDashboard implements OnInit {
         this.realtime.sessionUpdated$
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe(session => {
+
                 this.sessions.update(current => {
                     const exists = current.some(
                         item => item.id === session.id
@@ -131,7 +143,6 @@ export class AdminDashboard implements OnInit {
                     );
                 });
 
-                // Keep the selected conversation in sync.
                 if (this.selectedSession()?.id === session.id) {
                     this.selectedSession.set(session);
                 }
@@ -141,7 +152,10 @@ export class AdminDashboard implements OnInit {
         this.realtime.messages$
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe(message => {
-                if (this.selectedSession()?.id !== message.chatSessionId) {
+
+                if (
+                    this.selectedSession()?.id !== message.chatSessionId
+                ) {
                     return;
                 }
 
@@ -149,8 +163,6 @@ export class AdminDashboard implements OnInit {
             });
     }
 
-
-    // Load all open chat sessions.
     loadSessions(): void {
 
         if (this.loading()) {
@@ -174,11 +186,9 @@ export class AdminDashboard implements OnInit {
 
                 this.loading.set(false);
             }
-
         });
     }
 
-    // Accept a waiting chat or open one assigned to this Admin.
     async openChat(session: ChatSession): Promise<void> {
 
         if (this.openingChatId()) {
@@ -207,7 +217,6 @@ export class AdminDashboard implements OnInit {
 
             let currentSession = session;
 
-            // Claim the session if it is waiting for an Admin.
             if (session.status === 'WaitingForAdmin') {
 
                 currentSession = await firstValueFrom(
@@ -229,15 +238,12 @@ export class AdminDashboard implements OnInit {
 
             this.selectedSession.set(currentSession);
 
-            // Join the SignalR group.
             await this.realtime.joinSession(currentSession.id);
 
-            // Load previous messages.
             const history = await firstValueFrom(
                 this.api.getMessages(currentSession.id)
             );
 
-            // Merge loaded messages with live messages.
             this.messages.update(currentMessages => {
 
                 const byId = new Map<string, ChatMessage>();
@@ -268,11 +274,49 @@ export class AdminDashboard implements OnInit {
         } finally {
 
             this.openingChatId.set(null);
-
         }
     }
 
-    // Send a message through SignalR.
+    // Find an open conversation belonging to an online User.
+    getSessionForUser(userId: string): ChatSession | undefined {
+        return this.sessions().find(
+            session =>
+                session.userId.toLowerCase() === userId.toLowerCase() &&
+                (
+                    session.status === 'WaitingForAdmin' ||
+                    session.status === 'Active'
+                )
+        );
+    }
+
+    canOpenUserSession(session: ChatSession): boolean {
+        return session.status === 'WaitingForAdmin' ||
+            session.assignedAdminId === this.adminId;
+    }
+
+    openOnlineUserChat(user: OnlineUserPresence): void {
+
+        const session = this.getSessionForUser(user.userId);
+
+        if (!session) {
+            this.errorMessage.set(
+                `${user.displayName} is online but has not opened a chat session yet.`
+            );
+
+            return;
+        }
+
+        if (!this.canOpenUserSession(session)) {
+            this.errorMessage.set(
+                'This user is currently chatting with another Admin.'
+            );
+
+            return;
+        }
+
+        void this.openChat(session);
+    }
+
     async sendMessage(): Promise<void> {
 
         const session = this.selectedSession();
@@ -305,19 +349,14 @@ export class AdminDashboard implements OnInit {
         } finally {
 
             this.sending.set(false);
-
         }
     }
 
-    // Update the message input.
     onMessageInput(event: Event): void {
-
         const input = event.target as HTMLTextAreaElement;
-
         this.messageText.set(input.value);
     }
 
-    // Enter sends; Shift + Enter creates a new line.
     onMessageKeydown(event: KeyboardEvent): void {
 
         if (event.key !== 'Enter' || event.shiftKey) {
@@ -325,39 +364,32 @@ export class AdminDashboard implements OnInit {
         }
 
         event.preventDefault();
-
         void this.sendMessage();
     }
 
     isAssignedToMe(session: ChatSession): boolean {
-
         return session.assignedAdminId === this.adminId;
     }
 
     isAssignedToOtherAdmin(session: ChatSession): boolean {
-
         return session.status === 'Active' &&
             !!session.assignedAdminId &&
             session.assignedAdminId !== this.adminId;
     }
 
     isSelected(session: ChatSession): boolean {
-
         return this.selectedSession()?.id === session.id;
     }
 
     isMyMessage(message: ChatMessage): boolean {
-
         return message.senderType === 'Admin' &&
             message.senderUserId === this.adminId;
     }
 
     formatDate(value: string): string {
-
         return new Date(value).toLocaleString();
     }
 
-    // Logout.
     logout(): void {
 
         void this.realtime.stop();
@@ -370,7 +402,6 @@ export class AdminDashboard implements OnInit {
         );
     }
 
-    // Add a received message without duplicates.
     private appendMessage(message: ChatMessage): void {
 
         this.messages.update(current => {
@@ -387,7 +418,6 @@ export class AdminDashboard implements OnInit {
         });
     }
 
-    // Handle API and SignalR errors.
     private getErrorMessage(error: unknown): string {
 
         if (error instanceof HttpErrorResponse) {

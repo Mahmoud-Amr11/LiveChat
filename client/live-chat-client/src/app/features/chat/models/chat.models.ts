@@ -41,3 +41,9 @@ export interface ChatSettings {
     maxUserChatDurationMinutes: number;
     updatedAtUtc: string;
 }
+export interface OnlineUserPresence {
+    userId: string;
+    displayName: string;
+    email: string;
+    connectedAtUtc: string;
+}

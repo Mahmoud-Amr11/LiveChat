@@ -1,4 +1,5 @@
 export type {
     ChatSession,
-    ChatMessage
+    ChatMessage,
+    OnlineUserPresence
 } from '../../chat/models/chat.models';

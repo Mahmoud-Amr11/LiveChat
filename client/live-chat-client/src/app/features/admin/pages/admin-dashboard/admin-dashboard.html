@@ -78,6 +78,93 @@
 
         </section>
 
+        <!-- Online Users -->
+        <section class="online-users-panel">
+
+            <div class="online-users-header">
+                <div>
+                    <h2>Online Users</h2>
+                    <p>Users currently connected to LiveChat.</p>
+                </div>
+
+                <span class="online-users-count">
+                    {{ onlineUsers().length }} Online
+                </span>
+            </div>
+
+            @if (onlineUsers().length === 0) {
+
+                <div class="online-users-empty">
+                    <span class="empty-online-icon">●</span>
+                    <p>No users are currently online.</p>
+                </div>
+
+            } @else {
+
+                <div class="online-users-grid">
+
+                    @for (user of onlineUsers(); track user.userId) {
+
+                        <article class="online-user-card">
+
+                            <div class="online-user-info">
+
+                                <div class="online-user-avatar">
+                                    {{ user.displayName.charAt(0).toUpperCase() }}
+                                </div>
+
+                                <div class="online-user-details">
+                                    <h3>{{ user.displayName }}</h3>
+                                    <p>{{ user.email }}</p>
+
+                                    <span class="online-indicator">
+                                        <span></span>
+                                        Online
+                                    </span>
+                                </div>
+
+                            </div>
+
+                            <div class="online-user-action">
+
+                                @if (getSessionForUser(user.userId); as session) {
+
+                                    @if (canOpenUserSession(session)) {
+
+                                        <button
+                                            type="button"
+                                            (click)="openOnlineUserChat(user)">
+                                            Open Chat
+                                        </button>
+
+                                    } @else {
+
+                                        <span class="user-in-chat">
+                                            In another chat
+                                        </span>
+
+                                    }
+
+                                } @else {
+
+                                    <span class="no-chat-label">
+                                        No active chat
+                                    </span>
+
+                                }
+
+                            </div>
+
+                        </article>
+
+                    }
+
+                </div>
+
+            }
+
+        </section>
+
         <!-- Error -->
         @if (errorMessage()) {
             <div class="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">

@@ -1,4 +1,5 @@
 using LiveChat.Api.Hubs;
+using LiveChat.Api.Presence;
 using LiveChat.Infrastructure;
 using Microsoft.OpenApi;
 
@@ -55,7 +56,7 @@ namespace LiveChat.Api
                         .AllowCredentials();
                 });
             });
-
+            builder.Services.AddSingleton<IOnlineUsersTracker, InMemoryOnlineUsersTracker>();
             var app = builder.Build();
 
             if (app.Environment.IsDevelopment())

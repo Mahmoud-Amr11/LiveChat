@@ -7,15 +7,19 @@ import {
     HubConnectionState
 } from '@microsoft/signalr';
 
-import { Subject } from 'rxjs';
+import {
+    BehaviorSubject,
+    Subject
+} from 'rxjs';
 
 import { API_BASE_URL } from '../config/api.config';
 import { TokenStorageService } from './token-storage.service';
 
 import {
     ChatMessage,
-    ChatSession
-} from '../../features/admin/models/chat-session.models';
+    ChatSession,
+    OnlineUserPresence
+} from '../../features/chat/models/chat.models';
 
 @Injectable({
     providedIn: 'root'
@@ -32,11 +36,25 @@ export class ChatRealtimeService {
     private readonly sessionCreatedSubject = new Subject<ChatSession>();
     private readonly sessionUpdatedSubject = new Subject<ChatSession>();
 
+    private readonly onlineUsersSubject =
+        new BehaviorSubject<OnlineUserPresence[]>([]);
+
     readonly messages$ = this.messageSubject.asObservable();
-    readonly sessionCreated$ = this.sessionCreatedSubject.asObservable();
-    readonly sessionUpdated$ = this.sessionUpdatedSubject.asObservable();
+
+    readonly sessionCreated$ =
+        this.sessionCreatedSubject.asObservable();
+
+    readonly sessionUpdated$ =
+        this.sessionUpdatedSubject.asObservable();
+
+    readonly onlineUsers$ =
+        this.onlineUsersSubject.asObservable();
 
     async connect(): Promise<void> {
+        if (!this.tokenStorage.hasToken()) {
+            throw new Error('Authentication is required.');
+        }
+
         this.createConnection();
 
         if (!this.connection) {
@@ -52,24 +70,31 @@ export class ChatRealtimeService {
         }
 
         if (this.connection.state === HubConnectionState.Reconnecting) {
-            throw new Error('SignalR is reconnecting. Please try again.');
+            // Automatic reconnect is already running.
+            return;
         }
 
-        if (this.connection.state === HubConnectionState.Disconnected) {
-            this.startPromise = this.connection.start()
-                .finally(() => {
-                    this.startPromise = null;
-                });
-
-            return this.startPromise;
+        if (this.connection.state !== HubConnectionState.Disconnected) {
+            throw new Error(
+                `Cannot start SignalR while state is ${this.connection.state}.`
+            );
         }
+
+        this.startPromise = this.connection.start()
+            .finally(() => {
+                this.startPromise = null;
+            });
+
+        return this.startPromise;
     }
 
     async joinSession(sessionId: string): Promise<void> {
         await this.connect();
 
-        if (!this.connection ||
-            this.connection.state !== HubConnectionState.Connected) {
+        if (
+            !this.connection ||
+            this.connection.state !== HubConnectionState.Connected
+        ) {
             throw new Error('SignalR is not connected.');
         }
 
@@ -131,6 +156,8 @@ export class ChatRealtimeService {
             await this.connection.stop();
             this.connection = null;
         }
+
+        this.onlineUsersSubject.next([]);
     }
 
     private createConnection(): void {
@@ -148,6 +175,7 @@ export class ChatRealtimeService {
             .withAutomaticReconnect()
             .build();
 
+        // Chat messages.
         this.connection.on(
             'ReceiveMessage',
             (message: ChatMessage) => {
@@ -155,6 +183,7 @@ export class ChatRealtimeService {
             }
         );
 
+        // New chat session.
         this.connection.on(
             'ChatSessionCreated',
             (session: ChatSession) => {
@@ -162,10 +191,35 @@ export class ChatRealtimeService {
             }
         );
 
+        // Updated chat session.
         this.connection.on(
             'ChatSessionUpdated',
             (session: ChatSession) => {
                 this.sessionUpdatedSubject.next(session);
+            }
+        );
+
+        // Initial snapshot received by Admin.
+        this.connection.on(
+            'OnlineUsersSnapshot',
+            (users: OnlineUserPresence[]) => {
+                this.onlineUsersSubject.next(users ?? []);
+            }
+        );
+
+        // A User became online.
+        this.connection.on(
+            'UserOnline',
+            (user: OnlineUserPresence) => {
+                this.addOnlineUser(user);
+            }
+        );
+
+        // A User became offline.
+        this.connection.on(
+            'UserOffline',
+            (userId: string) => {
+                this.removeOnlineUser(userId);
             }
         );
 
@@ -174,6 +228,7 @@ export class ChatRealtimeService {
                 return;
             }
 
+            // Restore chat groups after reconnect.
             for (const sessionId of this.joinedSessions) {
                 try {
                     await this.connection.invoke(
@@ -187,6 +242,48 @@ export class ChatRealtimeService {
                     );
                 }
             }
+
+            // The server automatically restores Admins group
+            // and sends a fresh OnlineUsersSnapshot on reconnect.
         });
+    }
+
+    private addOnlineUser(user: OnlineUserPresence): void {
+        this.onlineUsersSubject.next(
+            this.upsertOnlineUser(
+                this.onlineUsersSubject.value,
+                user
+            )
+        );
+    }
+
+    private upsertOnlineUser(
+        current: OnlineUserPresence[],
+        user: OnlineUserPresence
+    ): OnlineUserPresence[] {
+        const exists = current.some(
+            item => item.userId.toLowerCase() === user.userId.toLowerCase()
+        );
+
+        if (exists) {
+            return current.map(item =>
+                item.userId.toLowerCase() === user.userId.toLowerCase()
+                    ? user
+                    : item
+            );
+        }
+
+        return [...current, user].sort(
+            (a, b) => a.displayName.localeCompare(b.displayName)
+        );
+    }
+
+    private removeOnlineUser(userId: string): void {
+        this.onlineUsersSubject.next(
+            this.onlineUsersSubject.value.filter(
+                user =>
+                    user.userId.toLowerCase() !== userId.toLowerCase()
+            )
+        );
     }
 }
