@@ -480,5 +480,40 @@ $RECYCLE.BIN/
 
 # Vim temporary swap files
 *.swp
-u p l o a d s /  
- 
+u p l o a d s /  # =====================================
+# Angular / Node.js
+# =====================================
+
+**/node_modules/
+**/dist/
+**/.angular/
+**/coverage/
+
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# =====================================
+# Environment Variables / Secrets
+# =====================================
+
+.env
+.env.*
+!.env.example
+
+**/secrets.json
+
+# =====================================
+# IDE
+# =====================================
+
+.vscode-test/
+.idea/
+
+# =====================================
+# Build Outputs
+# =====================================
+
+**/bin/
+**/obj/
+ 
