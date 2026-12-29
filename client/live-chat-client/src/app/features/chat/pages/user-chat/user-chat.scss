@@ -1,3 +1,4 @@
+
 :host {
     display: block;
     min-height: 100vh;
@@ -82,7 +83,7 @@
     font-weight: 750;
 }
 
-.start-card>p {
+.start-card > p {
     margin-top: 12px;
     color: #64748b;
     font-size: 14px;
@@ -262,6 +263,11 @@
     font-size: 10px;
     text-align: right;
     opacity: 0.7;
+}
+
+.message-delivery-status {
+    margin-left: 4px;
+    font-weight: 700;
 }
 
 .system-message {

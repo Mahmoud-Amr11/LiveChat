@@ -24,7 +24,8 @@ import { ChatApiService } from '../../data-access/chat-api.service';
 import {
     ChatSession,
     ChatMessage,
-    ChatSettings
+    ChatSettings,
+    MessagesSeenEvent
 } from '../../models/chat.models';
 
 @Component({
@@ -57,6 +58,9 @@ export class UserChat implements OnInit, OnDestroy {
 
     readonly errorMessage = signal<string | null>(null);
 
+    // Prevent sending duplicate Seen requests.
+    private readonly pendingSeenMessageIds = new Set<string>();
+
     readonly maxMessageLength = computed(
         () => this.settings()?.maxUserMessageLength ?? 1000
     );
@@ -75,6 +79,7 @@ export class UserChat implements OnInit, OnDestroy {
 
     ngOnInit(): void {
 
+        // Receive new chat messages.
         this.realtime.messages$
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe(message => {
@@ -86,8 +91,27 @@ export class UserChat implements OnInit, OnDestroy {
                 }
 
                 this.appendMessage(message);
+
+                // Admin messages are incoming messages for the User.
+                // Mark them as seen immediately while the chat is open.
+                if (message.senderType === 'Admin') {
+                    void this.markIncomingMessagesAsSeen([message]);
+                }
             });
 
+        // Receive Seen updates from SignalR.
+        this.realtime.messagesSeen$
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe(event => {
+
+                if (this.session()?.id !== event.chatSessionId) {
+                    return;
+                }
+
+                this.applyMessagesSeen(event);
+            });
+
+        // Receive chat session updates.
         this.realtime.sessionUpdated$
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe(updatedSession => {
@@ -192,6 +216,7 @@ export class UserChat implements OnInit, OnDestroy {
 
         this.session.set(session);
         this.messages.set([]);
+        this.pendingSeenMessageIds.clear();
 
         try {
 
@@ -203,24 +228,47 @@ export class UserChat implements OnInit, OnDestroy {
                 this.api.getMessages(session.id)
             );
 
-            this.messages.update(currentMessages => {
+            // Merge history with messages received while loading.
+            // Preserve Seen state if either copy already has it.
+            const byId = new Map<string, ChatMessage>();
 
-                const byId = new Map<string, ChatMessage>();
+            for (const message of history) {
+                byId.set(message.id, message);
+            }
 
-                for (const message of history) {
-                    byId.set(message.id, message);
+            for (const liveMessage of this.messages()) {
+
+                const existing = byId.get(liveMessage.id);
+
+                if (!existing) {
+                    byId.set(liveMessage.id, liveMessage);
+                    continue;
                 }
 
-                for (const message of currentMessages) {
-                    byId.set(message.id, message);
-                }
+                const seenAtUtc =
+                    existing.seenAtUtc ?? liveMessage.seenAtUtc;
 
-                return Array.from(byId.values()).sort(
+                byId.set(liveMessage.id, {
+                    ...existing,
+                    ...liveMessage,
+                    seenAtUtc,
+                    deliveryStatus: seenAtUtc
+                        ? 'Seen'
+                        : liveMessage.deliveryStatus || existing.deliveryStatus
+                });
+            }
+
+            const sortedMessages = Array.from(byId.values())
+                .sort(
                     (a, b) =>
                         new Date(a.sentAtUtc).getTime() -
                         new Date(b.sentAtUtc).getTime()
                 );
-            });
+
+            this.messages.set(sortedMessages);
+
+            // Mark previously received Admin messages as seen.
+            await this.markIncomingMessagesAsSeen(sortedMessages);
 
         } catch (error) {
 
@@ -235,6 +283,81 @@ export class UserChat implements OnInit, OnDestroy {
             this.loading.set(false);
 
         }
+    }
+
+    // Mark incoming Admin messages as seen.
+    private async markIncomingMessagesAsSeen(
+        messages: ChatMessage[]
+    ): Promise<void> {
+
+        const sessionId = this.session()?.id;
+
+        if (!sessionId) {
+            return;
+        }
+
+        const ids = messages
+            .filter(message =>
+                message.chatSessionId === sessionId &&
+                message.senderType === 'Admin' &&
+                !message.seenAtUtc &&
+                !this.pendingSeenMessageIds.has(message.id)
+            )
+            .map(message => message.id);
+
+        if (ids.length === 0) {
+            return;
+        }
+
+        // Register pending messages before invoking SignalR.
+        ids.forEach(id => this.pendingSeenMessageIds.add(id));
+
+        try {
+
+            const result = await this.realtime.markMessagesSeen(
+                sessionId,
+                ids
+            );
+
+            this.applyMessagesSeen(result);
+
+        } catch (error) {
+
+            console.error('Failed to mark messages as seen:', error);
+
+        } finally {
+
+            ids.forEach(id => this.pendingSeenMessageIds.delete(id));
+
+        }
+    }
+
+    // Apply Seen updates to the local message list.
+    private applyMessagesSeen(event: MessagesSeenEvent): void {
+
+        if (
+            this.session()?.id !== event.chatSessionId ||
+            !event.messageIds?.length
+        ) {
+            return;
+        }
+
+        const seenAtUtc =
+            event.seenAtUtc ?? new Date().toISOString();
+
+        const seenIds = new Set(event.messageIds);
+
+        this.messages.update(current =>
+            current.map(message =>
+                seenIds.has(message.id)
+                    ? {
+                        ...message,
+                        seenAtUtc,
+                        deliveryStatus: 'Seen'
+                    }
+                    : message
+            )
+        );
     }
 
     // Update message input.
@@ -369,14 +492,29 @@ export class UserChat implements OnInit, OnDestroy {
 
         this.messages.update(current => {
 
-            if (current.some(item => item.id === message.id)) {
-                return current;
+            const existing = current.find(
+                item => item.id === message.id
+            );
+
+            if (!existing) {
+                return [...current, message].sort(
+                    (a, b) =>
+                        new Date(a.sentAtUtc).getTime() -
+                        new Date(b.sentAtUtc).getTime()
+                );
             }
 
-            return [...current, message].sort(
-                (a, b) =>
-                    new Date(a.sentAtUtc).getTime() -
-                    new Date(b.sentAtUtc).getTime()
+            return current.map(item =>
+                item.id === message.id
+                    ? {
+                        ...message,
+                        seenAtUtc: message.seenAtUtc ?? existing.seenAtUtc,
+                        deliveryStatus:
+                            message.seenAtUtc || existing.seenAtUtc
+                                ? 'Seen'
+                                : message.deliveryStatus
+                    }
+                    : item
             );
         });
     }

@@ -21,6 +21,7 @@ import {
     OnlineUserPresence,
     MessagesSeenEvent
 } from '../../features/chat/models/chat.models';
+
 @Injectable({
     providedIn: 'root'
 })
@@ -35,6 +36,7 @@ export class ChatRealtimeService {
     private readonly messageSubject = new Subject<ChatMessage>();
     private readonly sessionCreatedSubject = new Subject<ChatSession>();
     private readonly sessionUpdatedSubject = new Subject<ChatSession>();
+    private readonly messagesSeenSubject = new Subject<MessagesSeenEvent>();
 
     private readonly onlineUsersSubject =
         new BehaviorSubject<OnlineUserPresence[]>([]);
@@ -46,6 +48,9 @@ export class ChatRealtimeService {
 
     readonly sessionUpdated$ =
         this.sessionUpdatedSubject.asObservable();
+
+    readonly messagesSeen$ =
+        this.messagesSeenSubject.asObservable();
 
     readonly onlineUsers$ =
         this.onlineUsersSubject.asObservable();
@@ -70,7 +75,6 @@ export class ChatRealtimeService {
         }
 
         if (this.connection.state === HubConnectionState.Reconnecting) {
-            // Automatic reconnect is already running.
             return;
         }
 
@@ -107,7 +111,6 @@ export class ChatRealtimeService {
 
         this.joinedSessions.add(sessionId);
     }
-
 
     async leaveSession(sessionId: string): Promise<void> {
         if (
@@ -150,6 +153,40 @@ export class ChatRealtimeService {
         );
     }
 
+    // Mark received messages as seen.
+    async markMessagesSeen(
+        sessionId: string,
+        messageIds: string[]
+    ): Promise<MessagesSeenEvent> {
+        const ids = [...new Set(messageIds)];
+
+        if (ids.length === 0) {
+            return {
+                chatSessionId: sessionId,
+                messageIds: [],
+                seenAtUtc: null
+            };
+        }
+
+        // Ensure this connection has joined the chat session.
+        await this.joinSession(sessionId);
+
+        const connection = this.connection;
+
+        if (
+            !connection ||
+            connection.state !== HubConnectionState.Connected
+        ) {
+            throw new Error('SignalR is not connected.');
+        }
+
+        return connection.invoke<MessagesSeenEvent>(
+            'MarkMessagesSeen',
+            sessionId,
+            ids
+        );
+    }
+
     async stop(): Promise<void> {
         this.joinedSessions.clear();
 
@@ -181,6 +218,14 @@ export class ChatRealtimeService {
             'ReceiveMessage',
             (message: ChatMessage) => {
                 this.messageSubject.next(message);
+            }
+        );
+
+        // Messages seen notification.
+        this.connection.on(
+            'MessagesSeen',
+            (event: MessagesSeenEvent) => {
+                this.messagesSeenSubject.next(event);
             }
         );
 

@@ -81,7 +81,6 @@
                         @if (isWaitingForAdmin()) {
 
                         <span class="status-dot waiting-dot"></span>
-
                         <span>Waiting for an Admin</span>
 
                         } @else {
@@ -139,12 +138,14 @@
                         [class.admin-message]="!isMyMessage(message)">
 
                         @if (!isMyMessage(message)) {
+
                         <p class="message-author">
                             {{
                             session()?.assignedAdminDisplayName
                             || 'Support'
                             }}
                         </p>
+
                         }
 
                         <p class="message-content">
@@ -152,7 +153,18 @@
                         </p>
 
                         <div class="message-time">
+
                             {{ formatTime(message.sentAtUtc) }}
+
+                            <!-- Delivery Status -->
+                            @if (isMyMessage(message)) {
+
+                            <span class="message-delivery-status">
+                                · {{ message.deliveryStatus }}
+                            </span>
+
+                            }
+
                         </div>
 
                     </div>
@@ -239,9 +251,11 @@
         }
 
         @if (errorMessage() && session()) {
+
         <div class="bottom-error">
             {{ errorMessage() }}
         </div>
+
         }
 
     </section>
