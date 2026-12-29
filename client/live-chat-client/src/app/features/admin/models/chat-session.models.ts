@@ -20,3 +20,15 @@ export interface ChatSession {
     lastAdminMessageAtUtc: string | null;
     lastUserMessageAtUtc: string | null;
 }
+
+export interface ChatMessage {
+    id: string;
+    chatSessionId: string;
+    senderUserId: string | null;
+    senderType: 'User' | 'Admin' | 'System';
+    messageType: 'Text' | 'Attachment' | 'System';
+    content: string;
+    sentAtUtc: string;
+    seenAtUtc: string | null;
+    deliveryStatus: string;
+}

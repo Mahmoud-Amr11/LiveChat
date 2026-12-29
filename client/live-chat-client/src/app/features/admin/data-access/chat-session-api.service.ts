@@ -1,10 +1,14 @@
 
 import { Injectable, inject } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable } from 'rxjs';
 
 import { API_BASE_URL } from '../../../core/config/api.config';
-import { ChatSession } from '../models/chat-session.models';
+
+import {
+    ChatSession,
+    ChatMessage
+} from '../models/chat-session.models';
 
 @Injectable({
     providedIn: 'root'
@@ -22,6 +26,17 @@ export class ChatSessionApiService {
         return this.http.put<ChatSession>(
             `${this.baseUrl}/${sessionId}/assign`,
             {}
+        );
+    }
+
+    getMessages(sessionId: string): Observable<ChatMessage[]> {
+        const params = new HttpParams()
+            .set('page', '1')
+            .set('pageSize', '100');
+
+        return this.http.get<ChatMessage[]>(
+            `${this.baseUrl}/${sessionId}/messages`,
+            { params }
         );
     }
 }
