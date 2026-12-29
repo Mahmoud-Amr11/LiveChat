@@ -42,9 +42,7 @@ export class Login {
   readonly errorMessage = signal<string | null>(null);
   readonly successMessage = signal<string | null>(null);
 
-  // Login Form
   readonly loginForm = this.fb.nonNullable.group({
-
     email: [
       '',
       [
@@ -61,15 +59,12 @@ export class Login {
         Validators.maxLength(100)
       ]
     ]
-
   });
 
-  // Toggle Password Visibility
   togglePasswordVisibility(): void {
     this.isPasswordVisible.update(value => !value);
   }
 
-  // Login
   onSubmit(): void {
 
     if (this.loginForm.invalid) {
@@ -82,7 +77,6 @@ export class Login {
     }
 
     this.isSubmitting.set(true);
-
     this.errorMessage.set(null);
     this.successMessage.set(null);
 
@@ -92,15 +86,52 @@ export class Login {
 
       next: (response) => {
 
-        // Store JWT and user information
+        // Save authentication data.
         this.tokenStorage.save(response);
-
-        this.successMessage.set('Login successful.');
 
         this.isSubmitting.set(false);
 
-        // Navigate to Dashboard after successful login
-        this.router.navigate(['/dashboard']);
+        // Read user roles.
+        const roles = (response.roles ?? []).map(role =>
+          role.trim().toLowerCase()
+        );
+
+        // Determine destination based on role.
+        let targetRoute: string;
+
+        if (roles.includes('admin')) {
+          targetRoute = '/admin';
+        } else if (roles.includes('user')) {
+          targetRoute = '/chat';
+        } else {
+          console.error('Unsupported account roles:', response.roles);
+
+          this.errorMessage.set(
+            'Login succeeded, but no supported account role was returned.'
+          );
+
+          return;
+        }
+
+        this.successMessage.set('Login successful.');
+
+        console.log('Login roles:', response.roles);
+        console.log('Redirecting to:', targetRoute);
+
+        // Navigate to the correct page.
+        this.router.navigateByUrl(targetRoute, {
+          replaceUrl: true
+        }).then(navigated => {
+
+          if (!navigated) {
+            console.error('Navigation was blocked:', targetRoute);
+
+            this.errorMessage.set(
+              'Login succeeded, but navigation was blocked. Check route guards.'
+            );
+          }
+
+        });
 
       },
 
@@ -115,10 +146,8 @@ export class Login {
       }
 
     });
-
   }
 
-  // Handle API Errors
   private getErrorMessage(error: HttpErrorResponse): string {
 
     const body = error.error as

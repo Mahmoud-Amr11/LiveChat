@@ -152,7 +152,10 @@ export class Register {
         this.isSubmitting.set(false);
 
         // 6. Navigate to Dashboard after successful registration
-        this.router.navigate(['/dashboard']);
+        this.router.navigateByUrl(
+          this.tokenStorage.getHomeRoute(),
+          { replaceUrl: true }
+        );
       },
 
       error: (error: HttpErrorResponse) => {

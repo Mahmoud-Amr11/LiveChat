@@ -5,20 +5,23 @@ import { CanActivateFn, Router } from '@angular/router';
 import { TokenStorageService } from '../services/token-storage.service';
 
 export const roleGuard = (allowedRoles: string[]): CanActivateFn => {
-
     return () => {
         const tokenStorage = inject(TokenStorageService);
         const router = inject(Router);
 
-        const auth = tokenStorage.getAuth();
-
-        // Make sure the user is authenticated.
-        if (!auth?.accessToken) {
+        if (!tokenStorage.hasToken()) {
             return router.createUrlTree(['/auth/login']);
         }
 
-        // Check whether the user has an allowed role.
-        const hasAllowedRole = auth.roles?.some(role =>
+        const auth = tokenStorage.getAuth();
+
+        if (!auth) {
+            return router.createUrlTree(['/auth/login']);
+        }
+
+        const roles = auth.roles ?? [];
+
+        const hasAllowedRole = roles.some(role =>
             allowedRoles.includes(role)
         );
 
@@ -26,7 +29,15 @@ export const roleGuard = (allowedRoles: string[]): CanActivateFn => {
             return true;
         }
 
-        // Redirect users who do not have the required role.
-        return router.createUrlTree(['/dashboard']);
+        // Redirect authenticated users to their own area.
+        if (roles.includes('Admin')) {
+            return router.createUrlTree(['/admin']);
+        }
+
+        if (roles.includes('User')) {
+            return router.createUrlTree(['/chat']);
+        }
+
+        return router.createUrlTree(['/auth/login']);
     };
 };

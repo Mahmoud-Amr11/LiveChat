@@ -6,10 +6,8 @@ import { AuthResponse } from '../../features/auth/models/auth.models';
     providedIn: 'root'
 })
 export class TokenStorageService {
-
     private readonly storageKey = 'livechat_auth';
 
-    // Save authentication response
     save(auth: AuthResponse): void {
         sessionStorage.setItem(
             this.storageKey,
@@ -17,7 +15,6 @@ export class TokenStorageService {
         );
     }
 
-    // Get authentication response
     getAuth(): AuthResponse | null {
         const data = sessionStorage.getItem(this.storageKey);
 
@@ -33,7 +30,6 @@ export class TokenStorageService {
         }
     }
 
-    // Check whether token is valid and not expired
     hasToken(): boolean {
         const auth = this.getAuth();
 
@@ -54,7 +50,6 @@ export class TokenStorageService {
         return true;
     }
 
-    // Get valid access token only
     getAccessToken(): string | null {
         if (!this.hasToken()) {
             return null;
@@ -63,7 +58,24 @@ export class TokenStorageService {
         return this.getAuth()?.accessToken ?? null;
     }
 
-    // Clear authentication data
+    getHomeRoute(): string {
+        if (!this.hasToken()) {
+            return '/auth/login';
+        }
+
+        const roles = this.getAuth()?.roles ?? [];
+
+        if (roles.includes('Admin')) {
+            return '/admin';
+        }
+
+        if (roles.includes('User')) {
+            return '/chat';
+        }
+
+        return '/auth/login';
+    }
+
     clear(): void {
         sessionStorage.removeItem(this.storageKey);
     }

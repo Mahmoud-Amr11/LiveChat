@@ -1,0 +1,148 @@
+<main class="min-h-screen bg-slate-100">
+    <header class="border-b border-slate-200 bg-white">
+        <div class="mx-auto flex max-w-7xl items-center justify-between px-6 py-4">
+            <div>
+                <h1 class="text-2xl font-bold text-slate-900">
+                    LiveChat Admin
+                </h1>
+                <p class="mt-1 text-sm text-slate-500">
+                    Welcome, {{ admin?.displayName }}
+                </p>
+            </div>
+
+            <div class="flex items-center gap-3">
+                <button type="button" (click)="loadSessions()" [disabled]="loading()"
+                    class="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+                    {{ loading() ? 'Refreshing...' : 'Refresh' }}
+                </button>
+
+                <button type="button" (click)="logout()"
+                    class="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700">
+                    Logout
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <section class="mx-auto max-w-7xl px-6 py-8">
+        <div class="mb-8 grid gap-4 sm:grid-cols-3">
+            <article class="stat-card">
+                <p class="stat-label">Waiting for Admin</p>
+                <p class="stat-value">{{ waitingSessions().length }}</p>
+            </article>
+
+            <article class="stat-card">
+                <p class="stat-label">Active Conversations</p>
+                <p class="stat-value">{{ activeSessions().length }}</p>
+            </article>
+
+            <article class="stat-card">
+                <p class="stat-label">Assigned to Me</p>
+                <p class="stat-value">{{ mySessions().length }}</p>
+            </article>
+        </div>
+
+        @if (errorMessage()) {
+        <div class="mb-5 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+            {{ errorMessage() }}
+        </div>
+        }
+
+        @if (successMessage()) {
+        <div class="mb-5 rounded-lg border border-green-200 bg-green-50 p-4 text-sm text-green-700">
+            {{ successMessage() }}
+        </div>
+        }
+
+        <section class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+            <div class="border-b border-slate-200 px-6 py-5">
+                <h2 class="text-lg font-semibold text-slate-900">
+                    Chat Sessions
+                </h2>
+                <p class="mt-1 text-sm text-slate-500">
+                    Open conversations and waiting users.
+                </p>
+            </div>
+
+            @if (loading() && sessions().length === 0) {
+            <div class="p-10 text-center text-slate-500">
+                Loading chat sessions...
+            </div>
+            } @else if (sessions().length === 0) {
+            <div class="p-10 text-center">
+                <h3 class="font-semibold text-slate-800">
+                    No open conversations
+                </h3>
+                <p class="mt-2 text-sm text-slate-500">
+                    New user conversations will appear here.
+                </p>
+            </div>
+            } @else {
+            <div class="divide-y divide-slate-100">
+                @for (session of sessions(); track session.id) {
+                <article class="flex flex-col gap-4 px-6 py-5 md:flex-row md:items-center md:justify-between">
+                    <div class="min-w-0">
+                        <div class="flex flex-wrap items-center gap-2">
+                            <h3 class="font-semibold text-slate-900">
+                                {{ session.userDisplayName }}
+                            </h3>
+
+                            @if (session.status === 'WaitingForAdmin') {
+                            <span class="status waiting">
+                                Waiting
+                            </span>
+                            } @else {
+                            <span class="status active">
+                                Active
+                            </span>
+                            }
+                        </div>
+
+                        <p class="mt-1 text-sm text-slate-500">
+                            {{ session.userEmail }}
+                        </p>
+
+                        <div class="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-xs text-slate-500">
+                            <span>
+                                Created: {{ formatDate(session.createdAtUtc) }}
+                            </span>
+
+                            <span>
+                                Last activity: {{ formatDate(session.lastActivityAtUtc) }}
+                            </span>
+
+                            @if (session.assignedAdminDisplayName) {
+                            <span>
+                                Admin: {{ session.assignedAdminDisplayName }}
+                            </span>
+                            }
+                        </div>
+                    </div>
+
+                    <div class="shrink-0">
+                        @if (session.status === 'WaitingForAdmin') {
+                        <button type="button" (click)="assignSession(session)" [disabled]="assigningId() !== null"
+                            class="rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50">
+                            {{
+                            assigningId() === session.id
+                            ? 'Assigning...'
+                            : 'Accept Chat'
+                            }}
+                        </button>
+                        } @else if (isAssignedToMe(session)) {
+                        <span class="rounded-lg bg-green-50 px-4 py-2.5 text-sm font-semibold text-green-700">
+                            Assigned to you
+                        </span>
+                        } @else if (isAssignedToOtherAdmin(session)) {
+                        <span class="rounded-lg bg-slate-100 px-4 py-2.5 text-sm font-medium text-slate-600">
+                            In progress
+                        </span>
+                        }
+                    </div>
+                </article>
+                }
+            </div>
+            }
+        </section>
+    </section>
+</main>
