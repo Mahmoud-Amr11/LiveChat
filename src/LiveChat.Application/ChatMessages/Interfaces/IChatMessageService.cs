@@ -19,5 +19,12 @@ namespace LiveChat.Application.ChatMessages.Interfaces
             int page,
             int pageSize,
             CancellationToken cancellationToken = default);
+
+        Task<MessagesSeenResponse> MarkMessagesSeenAsync(
+            Guid chatSessionId,
+            Guid requesterId,
+            SenderType requesterType,
+            IReadOnlyCollection<Guid> messageIds,
+            CancellationToken cancellationToken = default);
     }
 }

@@ -18,9 +18,9 @@ import { TokenStorageService } from './token-storage.service';
 import {
     ChatMessage,
     ChatSession,
-    OnlineUserPresence
+    OnlineUserPresence,
+    MessagesSeenEvent
 } from '../../features/chat/models/chat.models';
-
 @Injectable({
     providedIn: 'root'
 })
@@ -98,10 +98,8 @@ export class ChatRealtimeService {
             throw new Error('SignalR is not connected.');
         }
 
-        if (this.joinedSessions.has(sessionId)) {
-            return;
-        }
-
+        // Always confirm the join with the server.
+        // Do not rely only on the local joinedSessions Set.
         await this.connection.invoke(
             'JoinChatSession',
             sessionId
@@ -109,6 +107,7 @@ export class ChatRealtimeService {
 
         this.joinedSessions.add(sessionId);
     }
+
 
     async leaveSession(sessionId: string): Promise<void> {
         if (
@@ -131,18 +130,20 @@ export class ChatRealtimeService {
         sessionId: string,
         content: string
     ): Promise<void> {
+        // Make sure the server has registered this connection
+        // in the session before sending.
+        await this.joinSession(sessionId);
+
+        const connection = this.connection;
+
         if (
-            !this.connection ||
-            this.connection.state !== HubConnectionState.Connected
+            !connection ||
+            connection.state !== HubConnectionState.Connected
         ) {
             throw new Error('SignalR is not connected.');
         }
 
-        if (!this.joinedSessions.has(sessionId)) {
-            throw new Error('Join the chat before sending a message.');
-        }
-
-        await this.connection.invoke(
+        await connection.invoke(
             'SendTextMessage',
             sessionId,
             content

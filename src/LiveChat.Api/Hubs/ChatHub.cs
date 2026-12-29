@@ -1,6 +1,7 @@
 ﻿
 using LiveChat.Api.Presence;
 using LiveChat.Application.Authentication;
+using LiveChat.Application.ChatMessages.DTOs;
 using LiveChat.Application.ChatMessages.Interfaces;
 using LiveChat.Application.ChatSessions.Interfaces;
 using LiveChat.Domain.Enums;
@@ -144,18 +145,14 @@ namespace LiveChat.Api.Hubs
                 GetJoinedSessionKey(chatSessionId));
         }
 
+
         public async Task SendTextMessage(
             Guid chatSessionId,
             string content)
         {
-            if (!HasJoinedChatSession(chatSessionId))
-            {
-                throw new HubException(
-                    "You must join the chat session before sending messages.");
-            }
-
             var sender = GetCurrentSender();
 
+            // Always validate access on the server.
             var canAccess = await _accessService.CanAccessAsync(
                 chatSessionId,
                 sender.UserId,
@@ -167,6 +164,16 @@ namespace LiveChat.Api.Hubs
                 throw new HubException(
                     "You are not allowed to send messages in this chat.");
             }
+
+            // Ensure this connection is in the chat group.
+            // This also handles reconnects where the old connection
+            // had already joined the session.
+            await Groups.AddToGroupAsync(
+                Context.ConnectionId,
+                GetSessionGroupName(chatSessionId),
+                Context.ConnectionAborted);
+
+            Context.Items[GetJoinedSessionKey(chatSessionId)] = true;
 
             try
             {
@@ -197,6 +204,57 @@ namespace LiveChat.Api.Hubs
                 throw new HubException("Chat session was not found.");
             }
             catch (InvalidOperationException ex)
+            {
+                throw new HubException(ex.Message);
+            }
+        }
+
+
+        public async Task<MessagesSeenResponse> MarkMessagesSeen(
+            Guid chatSessionId,
+            Guid[] messageIds)
+        {
+            if (!HasJoinedChatSession(chatSessionId))
+            {
+                throw new HubException(
+                    "You must join the chat session before marking messages as seen.");
+            }
+
+            var sender = GetCurrentSender();
+
+            try
+            {
+                var result = await _messageService.MarkMessagesSeenAsync(
+                    chatSessionId,
+                    sender.UserId,
+                    sender.SenderType,
+                    messageIds ?? Array.Empty<Guid>(),
+                    Context.ConnectionAborted);
+
+                // Notify both participants so the sender's UI
+                // can update Sent to Seen immediately.
+                if (result.MessageIds.Count > 0)
+                {
+                    await Clients
+                        .Group(GetSessionGroupName(chatSessionId))
+                        .SendAsync(
+                            "MessagesSeen",
+                            result,
+                            Context.ConnectionAborted);
+                }
+
+                return result;
+            }
+            catch (ArgumentException ex)
+            {
+                throw new HubException(ex.Message);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                throw new HubException(
+                    "You are not allowed to access this chat.");
+            }
+            catch (KeyNotFoundException ex)
             {
                 throw new HubException(ex.Message);
             }

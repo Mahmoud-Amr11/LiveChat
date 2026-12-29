@@ -240,6 +240,105 @@ namespace LiveChat.Infrastructure.Services
                 .ToArray();
         }
 
+        public async Task<MessagesSeenResponse> MarkMessagesSeenAsync(
+            Guid chatSessionId,
+            Guid requesterId,
+            SenderType requesterType,
+            IReadOnlyCollection<Guid> messageIds,
+            CancellationToken cancellationToken = default)
+        {
+            if (requesterType != SenderType.User &&
+                requesterType != SenderType.Admin)
+            {
+                throw new UnauthorizedAccessException(
+                    "Invalid requester type.");
+            }
+
+            if (messageIds is null)
+            {
+                throw new ArgumentNullException(nameof(messageIds));
+            }
+
+            var ids = messageIds
+                .Where(id => id != Guid.Empty)
+                .Distinct()
+                .ToArray();
+
+            if (ids.Length > 100)
+            {
+                throw new ArgumentException(
+                    "You cannot mark more than 100 messages as seen at once.");
+            }
+
+            if (ids.Length == 0)
+            {
+                return new MessagesSeenResponse(
+                    chatSessionId,
+                    Array.Empty<Guid>(),
+                    null);
+            }
+
+            var session = await _dbContext.ChatSessions
+                .AsNoTracking()
+                .FirstOrDefaultAsync(
+                    x => x.Id == chatSessionId,
+                    cancellationToken);
+
+            if (session is null)
+            {
+                throw new KeyNotFoundException(
+                    "Chat session was not found.");
+            }
+
+            var canAccess =
+                requesterType == SenderType.User
+                    ? session.UserId == requesterId
+                    : session.AssignedAdminId == requesterId;
+
+            if (!canAccess)
+            {
+                throw new UnauthorizedAccessException(
+                    "You cannot access this chat session.");
+            }
+
+            // Only mark messages received from the other participant.
+            // System messages are excluded.
+            var unseenMessages = await _dbContext.ChatMessages
+                .Where(message =>
+                    message.ChatSessionId == chatSessionId &&
+                    ids.Contains(message.Id) &&
+                    message.SeenAt == null &&
+                    message.SenderType != requesterType &&
+                    message.SenderType != SenderType.System)
+                .ToListAsync(cancellationToken);
+
+            if (unseenMessages.Count == 0)
+            {
+                return new MessagesSeenResponse(
+                    chatSessionId,
+                    Array.Empty<Guid>(),
+                    null);
+            }
+
+            var seenAtUtc = DateTime.UtcNow;
+
+            foreach (var message in unseenMessages)
+            {
+                message.SeenAt = seenAtUtc;
+            }
+
+            await _dbContext.SaveChangesAsync(cancellationToken);
+
+            var updatedMessageIds = unseenMessages
+                .Select(message => message.Id)
+                .ToArray();
+
+            return new MessagesSeenResponse(
+                chatSessionId,
+                updatedMessageIds,
+                seenAtUtc);
+        }
+
         private static ChatMessageResponse MapToResponse(
      ChatMessage message)
         {

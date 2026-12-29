@@ -47,3 +47,9 @@ export interface OnlineUserPresence {
     email: string;
     connectedAtUtc: string;
 }
+
+export interface MessagesSeenEvent {
+    chatSessionId: string;
+    messageIds: string[];
+    seenAtUtc: string | null;
+}
