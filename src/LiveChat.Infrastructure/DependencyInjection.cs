@@ -26,7 +26,7 @@ namespace LiveChat.Infrastructure
             services.AddScoped<IChatMessageService, ChatMessageService>();
             services.AddScoped<IChatSettingsService, ChatSettingsService>();
 
-            services.AddScoped<IChatMessageService, ChatMessageService>();
+
 
             services.AddScoped<IChatSessionAccessService, ChatSessionAccessService>();
             services.AddScoped<IChatSettingsService, ChatSettingsService>();
@@ -99,31 +99,49 @@ namespace LiveChat.Infrastructure
                 options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
                 options.DefaultScheme = JwtBearerDefaults.AuthenticationScheme;
             })
-                .AddJwtBearer(options =>
-                {
-                    options.MapInboundClaims = false;
+              .AddJwtBearer(options =>
+              {
+                  options.MapInboundClaims = false;
 
-                    options.TokenValidationParameters = new TokenValidationParameters
-                    {
-                        ValidateIssuer = true,
-                        ValidIssuer = jwtOptions.Issuer,
+                  options.TokenValidationParameters = new TokenValidationParameters
+                  {
+                      ValidateIssuer = true,
+                      ValidIssuer = jwtOptions.Issuer,
 
-                        ValidateAudience = true,
-                        ValidAudience = jwtOptions.Audience,
+                      ValidateAudience = true,
+                      ValidAudience = jwtOptions.Audience,
 
-                        ValidateLifetime = true,
+                      ValidateLifetime = true,
 
-                        ValidateIssuerSigningKey = true,
+                      ValidateIssuerSigningKey = true,
 
-                        IssuerSigningKey = new SymmetricSecurityKey(
-                            Encoding.UTF8.GetBytes(jwtOptions.SecretKey)),
+                      IssuerSigningKey = new SymmetricSecurityKey(
+                          Encoding.UTF8.GetBytes(jwtOptions.SecretKey)),
 
-                        NameClaimType = JwtRegisteredClaimNames.Name,
-                        RoleClaimType = "role",
+                      NameClaimType = JwtRegisteredClaimNames.Name,
+                      RoleClaimType = "role",
 
-                        ClockSkew = TimeSpan.FromSeconds(30)
-                    };
-                });
+                      ClockSkew = TimeSpan.FromSeconds(30)
+                  };
+
+                  options.Events = new JwtBearerEvents
+                  {
+                      OnMessageReceived = context =>
+                      {
+                          var accessToken = context.Request.Query["access_token"].ToString();
+
+                          var requestPath = context.HttpContext.Request.Path;
+
+                          if (!string.IsNullOrEmpty(accessToken) &&
+                              requestPath.StartsWithSegments("/hubs/chat"))
+                          {
+                              context.Token = accessToken;
+                          }
+
+                          return Task.CompletedTask;
+                      }
+                  };
+              });
 
             services.AddAuthorization();
             services.AddHostedService<IdentityRoleSeeder>();

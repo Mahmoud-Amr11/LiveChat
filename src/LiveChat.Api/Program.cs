@@ -1,4 +1,4 @@
-
+using LiveChat.Api.Hubs;
 using LiveChat.Infrastructure;
 using Microsoft.OpenApi;
 
@@ -10,10 +10,9 @@ namespace LiveChat.Api
         {
             var builder = WebApplication.CreateBuilder(args);
 
-            // Add services to the container.
-
             builder.Services.AddControllers();
-            // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
+            builder.Services.AddSignalR();
+
             builder.Services.AddEndpointsApiExplorer();
 
             builder.Services.AddSwaggerGen(options =>
@@ -52,16 +51,13 @@ namespace LiveChat.Api
                     policy
                         .WithOrigins("http://localhost:4200")
                         .AllowAnyHeader()
-                        .AllowAnyMethod();
+                        .AllowAnyMethod()
+                        .AllowCredentials();
                 });
             });
 
             var app = builder.Build();
 
-
-
-
-            // Configure the HTTP request pipeline.
             if (app.Environment.IsDevelopment())
             {
                 app.UseSwagger();
@@ -75,12 +71,14 @@ namespace LiveChat.Api
             }
 
             app.UseHttpsRedirection();
-            app.UseCors("AngularClient");
-            app.UseAuthentication();
 
+            app.UseCors("AngularClient");
+
+            app.UseAuthentication();
             app.UseAuthorization();
 
             app.MapControllers();
+            app.MapHub<ChatHub>("/hubs/chat");
 
             app.Run();
         }
