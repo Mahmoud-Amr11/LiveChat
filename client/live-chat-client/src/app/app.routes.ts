@@ -34,8 +34,10 @@ export const routes: Routes = [
             authGuard,
             roleGuard(['User'])
         ],
-        loadComponent: dashboardComponent,
-        title: 'User Chat'
+        loadComponent: () =>
+            import('./features/chat/pages/user-chat/user-chat')
+                .then(m => m.UserChat),
+        title: 'Live Chat'
     },
 
     {

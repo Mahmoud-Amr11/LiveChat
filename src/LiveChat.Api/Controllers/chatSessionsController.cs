@@ -1,8 +1,11 @@
-﻿using LiveChat.Application.Authentication;
+﻿
+using LiveChat.Api.Hubs;
+using LiveChat.Application.Authentication;
 using LiveChat.Application.ChatSessions.DTOs;
 using LiveChat.Application.ChatSessions.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.SignalR;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 
@@ -13,20 +16,18 @@ namespace LiveChat.Api.Controllers
     public class ChatSessionsController : ControllerBase
     {
         private readonly IChatSessionService _chatSessionService;
+        private readonly IHubContext<ChatHub> _hubContext;
 
         public ChatSessionsController(
-            IChatSessionService chatSessionService)
+            IChatSessionService chatSessionService,
+            IHubContext<ChatHub> hubContext)
         {
             _chatSessionService = chatSessionService;
+            _hubContext = hubContext;
         }
 
         [HttpPost]
         [Authorize(Roles = AppRoles.User)]
-        [ProducesResponseType(
-            typeof(ChatSessionResponse),
-            StatusCodes.Status200OK)]
-        [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-        [ProducesResponseType(StatusCodes.Status403Forbidden)]
         public async Task<ActionResult<ChatSessionResponse>> Open(
             CancellationToken cancellationToken)
         {
@@ -39,15 +40,19 @@ namespace LiveChat.Api.Controllers
                 userId.Value,
                 cancellationToken);
 
+            // Notify connected Admins about the new/open conversation.
+            await _hubContext.Clients
+                .Group(ChatHub.AdminsGroupName)
+                .SendAsync(
+                    "ChatSessionCreated",
+                    session,
+                    cancellationToken);
+
             return Ok(session);
         }
 
         [HttpGet("me")]
         [Authorize(Roles = AppRoles.User)]
-        [ProducesResponseType(
-            typeof(ChatSessionResponse),
-            StatusCodes.Status200OK)]
-        [ProducesResponseType(StatusCodes.Status204NoContent)]
         public async Task<ActionResult<ChatSessionResponse>> GetMine(
             CancellationToken cancellationToken)
         {
@@ -68,9 +73,6 @@ namespace LiveChat.Api.Controllers
 
         [HttpGet]
         [Authorize(Roles = AppRoles.Admin)]
-        [ProducesResponseType(
-            typeof(IReadOnlyCollection<ChatSessionResponse>),
-            StatusCodes.Status200OK)]
         public async Task<ActionResult<IReadOnlyCollection<ChatSessionResponse>>>
             GetOpenSessions(
                 CancellationToken cancellationToken)
@@ -84,13 +86,6 @@ namespace LiveChat.Api.Controllers
 
         [HttpPut("{id:guid}/assign")]
         [Authorize(Roles = AppRoles.Admin)]
-        [ProducesResponseType(
-            typeof(ChatSessionResponse),
-            StatusCodes.Status200OK)]
-        [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-        [ProducesResponseType(StatusCodes.Status403Forbidden)]
-        [ProducesResponseType(StatusCodes.Status404NotFound)]
-        [ProducesResponseType(StatusCodes.Status409Conflict)]
         public async Task<ActionResult<ChatSessionResponse>> Assign(
             Guid id,
             CancellationToken cancellationToken)
@@ -118,6 +113,22 @@ namespace LiveChat.Api.Controllers
                         }
                     });
                 }
+
+                // Notify the User currently connected to this session.
+                await _hubContext.Clients
+                    .Group(ChatHub.GetSessionGroupName(id))
+                    .SendAsync(
+                        "ChatSessionUpdated",
+                        session,
+                        cancellationToken);
+
+                // Notify all connected Admin dashboards.
+                await _hubContext.Clients
+                    .Group(ChatHub.AdminsGroupName)
+                    .SendAsync(
+                        "ChatSessionUpdated",
+                        session,
+                        cancellationToken);
 
                 return Ok(session);
             }

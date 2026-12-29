@@ -8,8 +8,7 @@ import { API_BASE_URL } from '../../../core/config/api.config';
 import {
     ChatSession,
     ChatMessage
-} from '../models/chat-session.models';
-
+} from '../../chat/models/chat.models';
 @Injectable({
     providedIn: 'root'
 })

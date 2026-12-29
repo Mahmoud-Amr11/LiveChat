@@ -12,7 +12,10 @@ import { Subject } from 'rxjs';
 import { API_BASE_URL } from '../config/api.config';
 import { TokenStorageService } from './token-storage.service';
 
-import { ChatMessage } from '../../features/admin/models/chat-session.models';
+import {
+    ChatMessage,
+    ChatSession
+} from '../../features/admin/models/chat-session.models';
 
 @Injectable({
     providedIn: 'root'
@@ -24,9 +27,14 @@ export class ChatRealtimeService {
     private startPromise: Promise<void> | null = null;
 
     private readonly joinedSessions = new Set<string>();
+
     private readonly messageSubject = new Subject<ChatMessage>();
+    private readonly sessionCreatedSubject = new Subject<ChatSession>();
+    private readonly sessionUpdatedSubject = new Subject<ChatSession>();
 
     readonly messages$ = this.messageSubject.asObservable();
+    readonly sessionCreated$ = this.sessionCreatedSubject.asObservable();
+    readonly sessionUpdated$ = this.sessionUpdatedSubject.asObservable();
 
     async connect(): Promise<void> {
         this.createConnection();
@@ -39,35 +47,34 @@ export class ChatRealtimeService {
             return;
         }
 
-        if (this.connection.state === HubConnectionState.Connecting) {
-            if (this.startPromise) {
-                return this.startPromise;
-            }
-
-            return;
+        if (this.startPromise) {
+            return this.startPromise;
         }
 
         if (this.connection.state === HubConnectionState.Reconnecting) {
             throw new Error('SignalR is reconnecting. Please try again.');
         }
 
-        if (this.startPromise) {
+        if (this.connection.state === HubConnectionState.Disconnected) {
+            this.startPromise = this.connection.start()
+                .finally(() => {
+                    this.startPromise = null;
+                });
+
             return this.startPromise;
         }
-
-        this.startPromise = this.connection.start()
-            .finally(() => {
-                this.startPromise = null;
-            });
-
-        return this.startPromise;
     }
 
     async joinSession(sessionId: string): Promise<void> {
         await this.connect();
 
-        if (!this.connection) {
+        if (!this.connection ||
+            this.connection.state !== HubConnectionState.Connected) {
             throw new Error('SignalR is not connected.');
+        }
+
+        if (this.joinedSessions.has(sessionId)) {
+            return;
         }
 
         await this.connection.invoke(
@@ -99,8 +106,10 @@ export class ChatRealtimeService {
         sessionId: string,
         content: string
     ): Promise<void> {
-        if (!this.connection ||
-            this.connection.state !== HubConnectionState.Connected) {
+        if (
+            !this.connection ||
+            this.connection.state !== HubConnectionState.Connected
+        ) {
             throw new Error('SignalR is not connected.');
         }
 
@@ -143,6 +152,20 @@ export class ChatRealtimeService {
             'ReceiveMessage',
             (message: ChatMessage) => {
                 this.messageSubject.next(message);
+            }
+        );
+
+        this.connection.on(
+            'ChatSessionCreated',
+            (session: ChatSession) => {
+                this.sessionCreatedSubject.next(session);
+            }
+        );
+
+        this.connection.on(
+            'ChatSessionUpdated',
+            (session: ChatSession) => {
+                this.sessionUpdatedSubject.next(session);
             }
         );
 

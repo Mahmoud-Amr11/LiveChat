@@ -13,6 +13,8 @@ namespace LiveChat.Api.Hubs
     [Authorize]
     public class ChatHub : Hub
     {
+        public const string AdminsGroupName = "admins";
+
         private const string JoinedSessionKeyPrefix =
             "LiveChat.JoinedSession:";
 
@@ -25,6 +27,24 @@ namespace LiveChat.Api.Hubs
         {
             _accessService = accessService;
             _messageService = messageService;
+        }
+
+        public static string GetSessionGroupName(Guid chatSessionId)
+        {
+            return $"chat:{chatSessionId}";
+        }
+
+        public override async Task OnConnectedAsync()
+        {
+            if (Context.User?.IsInRole(AppRoles.Admin) == true)
+            {
+                await Groups.AddToGroupAsync(
+                    Context.ConnectionId,
+                    AdminsGroupName,
+                    Context.ConnectionAborted);
+            }
+
+            await base.OnConnectedAsync();
         }
 
         public async Task JoinChatSession(Guid chatSessionId)
@@ -45,9 +65,8 @@ namespace LiveChat.Api.Hubs
 
             await Groups.AddToGroupAsync(
                 Context.ConnectionId,
-                GetGroupName(chatSessionId),
+                GetSessionGroupName(chatSessionId),
                 Context.ConnectionAborted);
-
 
             Context.Items[GetJoinedSessionKey(chatSessionId)] = true;
         }
@@ -59,7 +78,7 @@ namespace LiveChat.Api.Hubs
 
             await Groups.RemoveFromGroupAsync(
                 Context.ConnectionId,
-                GetGroupName(chatSessionId),
+                GetSessionGroupName(chatSessionId),
                 Context.ConnectionAborted);
 
             Context.Items.Remove(
@@ -70,7 +89,6 @@ namespace LiveChat.Api.Hubs
             Guid chatSessionId,
             string content)
         {
-
             if (!HasJoinedChatSession(chatSessionId))
             {
                 throw new HubException(
@@ -78,7 +96,6 @@ namespace LiveChat.Api.Hubs
             }
 
             var sender = GetCurrentSender();
-
 
             var canAccess = await _accessService.CanAccessAsync(
                 chatSessionId,
@@ -101,7 +118,7 @@ namespace LiveChat.Api.Hubs
                     content,
                     Context.ConnectionAborted);
 
-                await Clients.Group(GetGroupName(chatSessionId))
+                await Clients.Group(GetSessionGroupName(chatSessionId))
                     .SendAsync(
                         "ReceiveMessage",
                         message,
@@ -118,8 +135,7 @@ namespace LiveChat.Api.Hubs
             }
             catch (KeyNotFoundException)
             {
-                throw new HubException(
-                    "Chat session was not found.");
+                throw new HubException("Chat session was not found.");
             }
             catch (InvalidOperationException ex)
             {
@@ -166,11 +182,6 @@ namespace LiveChat.Api.Hubs
             }
 
             throw new HubException("Unsupported account role.");
-        }
-
-        private static string GetGroupName(Guid chatSessionId)
-        {
-            return $"chat:{chatSessionId}";
         }
     }
 }

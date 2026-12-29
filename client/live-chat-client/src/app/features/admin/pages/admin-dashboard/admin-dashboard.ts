@@ -78,22 +78,77 @@ export class AdminDashboard implements OnInit {
         )
     );
 
+
     ngOnInit(): void {
+        // Connect immediately so the Admin receives new session events.
+        void this.realtime.connect().catch(error => {
+            console.error('SignalR connection failed:', error);
+            this.errorMessage.set(
+                'Live updates are unavailable. Please refresh the page.'
+            );
+        });
+
+        // Initial loading.
         this.loadSessions();
 
+        // A User opened a new chat.
+        this.realtime.sessionCreated$
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe(session => {
+                this.sessions.update(current => {
+                    const exists = current.some(
+                        item => item.id === session.id
+                    );
+
+                    if (exists) {
+                        return current.map(item =>
+                            item.id === session.id ? session : item
+                        );
+                    }
+
+                    return [...current, session];
+                });
+            });
+
+        // A chat was assigned or its status changed.
+        this.realtime.sessionUpdated$
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe(session => {
+                this.sessions.update(current => {
+                    const exists = current.some(
+                        item => item.id === session.id
+                    );
+
+                    if (!exists) {
+                        return session.status === 'WaitingForAdmin' ||
+                            session.status === 'Active'
+                            ? [...current, session]
+                            : current;
+                    }
+
+                    return current.map(item =>
+                        item.id === session.id ? session : item
+                    );
+                });
+
+                // Keep the selected conversation in sync.
+                if (this.selectedSession()?.id === session.id) {
+                    this.selectedSession.set(session);
+                }
+            });
+
+        // Receive messages for the selected chat.
         this.realtime.messages$
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe(message => {
-
-                if (
-                    this.selectedSession()?.id !== message.chatSessionId
-                ) {
+                if (this.selectedSession()?.id !== message.chatSessionId) {
                     return;
                 }
 
                 this.appendMessage(message);
             });
     }
+
 
     // Load all open chat sessions.
     loadSessions(): void {
