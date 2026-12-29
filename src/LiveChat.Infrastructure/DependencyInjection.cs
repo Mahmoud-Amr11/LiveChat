@@ -80,8 +80,12 @@ namespace LiveChat.Infrastructure
                 configuration.GetSection(JwtOptions.SectionName));
 
 
-            services.AddAuthentication(
-                JwtBearerDefaults.AuthenticationScheme)
+            services.AddAuthentication(options =>
+            {
+                options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
+                options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
+                options.DefaultScheme = JwtBearerDefaults.AuthenticationScheme;
+            })
                 .AddJwtBearer(options =>
                 {
                     options.MapInboundClaims = false;

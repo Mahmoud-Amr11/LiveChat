@@ -1,5 +1,6 @@
 
 using LiveChat.Infrastructure;
+using Microsoft.OpenApi;
 
 namespace LiveChat.Api
 {
@@ -13,7 +14,34 @@ namespace LiveChat.Api
 
             builder.Services.AddControllers();
             // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
-            builder.Services.AddOpenApi();
+            builder.Services.AddEndpointsApiExplorer();
+
+            builder.Services.AddSwaggerGen(options =>
+            {
+                options.SwaggerDoc("v1", new OpenApiInfo
+                {
+                    Title = "LiveChat.Api",
+                    Version = "v1"
+                });
+
+                options.AddSecurityDefinition("Bearer",
+                    new OpenApiSecurityScheme
+                    {
+                        Name = "Authorization",
+                        Type = SecuritySchemeType.Http,
+                        Scheme = "bearer",
+                        BearerFormat = "JWT",
+                        In = ParameterLocation.Header,
+                        Description = "Enter your JWT Access Token."
+                    });
+
+                options.AddSecurityRequirement(document =>
+                    new OpenApiSecurityRequirement
+                    {
+                        [new OpenApiSecuritySchemeReference(
+                            "Bearer", document)] = []
+                    });
+            });
 
             builder.Services.AddInfrastructure(builder.Configuration);
 
@@ -21,13 +49,17 @@ namespace LiveChat.Api
 
 
 
+
             // Configure the HTTP request pipeline.
             if (app.Environment.IsDevelopment())
             {
-                app.MapOpenApi();
+                app.UseSwagger();
+
                 app.UseSwaggerUI(options =>
                 {
-                    options.SwaggerEndpoint("/openapi/v1.json", "LiveChat.Api v1");
+                    options.SwaggerEndpoint(
+                        "/swagger/v1/swagger.json",
+                        "LiveChat.Api v1");
                 });
             }
 
