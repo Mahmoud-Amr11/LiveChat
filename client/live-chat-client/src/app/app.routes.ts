@@ -1,3 +1,32 @@
+
 import { Routes } from '@angular/router';
 
-export const routes: Routes = [];
+import { authGuard } from './core/guards/auth.guard';
+
+export const routes: Routes = [
+    {
+        path: 'auth',
+        loadChildren: () =>
+            import('./features/auth/auth.routes')
+                .then(m => m.AUTH_ROUTES)
+    },
+
+    {
+        path: 'dashboard',
+        canActivate: [authGuard],
+        loadComponent: () =>
+            import('./features/dashboard/pages/dashboard/dashboard')
+                .then(m => m.Dashboard)
+    },
+
+    {
+        path: '',
+        pathMatch: 'full',
+        redirectTo: 'auth/login'
+    },
+
+    {
+        path: '**',
+        redirectTo: 'auth/login'
+    }
+];

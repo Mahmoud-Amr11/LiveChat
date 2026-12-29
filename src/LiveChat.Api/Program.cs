@@ -45,6 +45,17 @@ namespace LiveChat.Api
 
             builder.Services.AddInfrastructure(builder.Configuration);
 
+            builder.Services.AddCors(options =>
+            {
+                options.AddPolicy("AngularClient", policy =>
+                {
+                    policy
+                        .WithOrigins("http://localhost:4200")
+                        .AllowAnyHeader()
+                        .AllowAnyMethod();
+                });
+            });
+
             var app = builder.Build();
 
 
@@ -64,7 +75,7 @@ namespace LiveChat.Api
             }
 
             app.UseHttpsRedirection();
-
+            app.UseCors("AngularClient");
             app.UseAuthentication();
 
             app.UseAuthorization();
