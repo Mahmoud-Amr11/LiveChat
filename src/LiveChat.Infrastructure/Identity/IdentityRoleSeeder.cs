@@ -1,4 +1,5 @@
-﻿using LiveChat.Application.Authentication;
+﻿
+using LiveChat.Application.Authentication;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -29,6 +30,7 @@ namespace LiveChat.Infrastructure.Identity
             var userManager = scope.ServiceProvider
                 .GetRequiredService<UserManager<ApplicationUser>>();
 
+            // Ensure required roles exist.
             var roles = new[]
             {
                 AppRoles.Admin,
@@ -83,57 +85,62 @@ namespace LiveChat.Infrastructure.Identity
                     "Admin display name cannot exceed 150 characters.");
             }
 
-
             var admin = await userManager.FindByEmailAsync(adminEmail);
 
-            var createdBySeeder = false;
-
-            if (admin is null)
+            // Existing accounts must never be promoted automatically.
+            if (admin is not null)
             {
-                admin = new ApplicationUser
+                if (!await userManager.IsInRoleAsync(admin, AppRoles.Admin))
                 {
-                    UserName = adminEmail,
-                    Email = adminEmail,
-                    DisplayName = adminDisplayName,
-                    CreatedAt = DateTime.UtcNow
-                };
-
-                var createResult = await userManager.CreateAsync(
-                    admin,
-                    adminPassword);
-
-                if (!createResult.Succeeded)
-                {
-                    var errors = string.Join(
-                        ", ",
-                        createResult.Errors.Select(x => x.Description));
-
                     throw new InvalidOperationException(
-                        $"Failed to create Admin account: {errors}");
+                        $"The account configured in AdminBootstrap:Email " +
+                        $"({adminEmail}) already exists but is not an Admin. " +
+                        "For security reasons, the seeder will not promote " +
+                        "an existing account. Provision the Admin role " +
+                        "through a trusted administrative process.");
                 }
 
-                createdBySeeder = true;
+                // The account already exists and is an Admin.
+                return;
             }
-            if (!await userManager.IsInRoleAsync(admin, AppRoles.Admin))
+
+            // Create a new Admin account only when the email is unused.
+            admin = new ApplicationUser
             {
-                var roleResult = await userManager.AddToRoleAsync(
-                    admin,
-                    AppRoles.Admin);
+                UserName = adminEmail,
+                Email = adminEmail,
+                DisplayName = adminDisplayName,
+                CreatedAt = DateTime.UtcNow
+            };
 
-                if (!roleResult.Succeeded)
-                {
-                    if (createdBySeeder)
-                    {
-                        await userManager.DeleteAsync(admin);
-                    }
+            var createResult = await userManager.CreateAsync(
+                admin,
+                adminPassword);
 
-                    var errors = string.Join(
-                        ", ",
-                        roleResult.Errors.Select(x => x.Description));
+            if (!createResult.Succeeded)
+            {
+                var errors = string.Join(
+                    ", ",
+                    createResult.Errors.Select(x => x.Description));
 
-                    throw new InvalidOperationException(
-                        $"Failed to assign Admin role: {errors}");
-                }
+                throw new InvalidOperationException(
+                    $"Failed to create Admin account: {errors}");
+            }
+
+            var roleResult = await userManager.AddToRoleAsync(
+                admin,
+                AppRoles.Admin);
+
+            if (!roleResult.Succeeded)
+            {
+                await userManager.DeleteAsync(admin);
+
+                var errors = string.Join(
+                    ", ",
+                    roleResult.Errors.Select(x => x.Description));
+
+                throw new InvalidOperationException(
+                    $"Failed to assign Admin role: {errors}");
             }
         }
 

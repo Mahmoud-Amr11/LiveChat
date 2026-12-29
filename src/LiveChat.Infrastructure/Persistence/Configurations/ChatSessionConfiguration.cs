@@ -98,6 +98,9 @@ namespace LiveChat.Infrastructure.Persistence.Configurations
                 x.Status,
                 x.LastAdminMessageAt
             });
+            builder.HasIndex(x => x.UserId)
+    .IsUnique()
+    .HasFilter("[Status] IN (1, 2)");
         }
     }
 }

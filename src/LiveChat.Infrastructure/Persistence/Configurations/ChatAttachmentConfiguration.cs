@@ -20,9 +20,9 @@ namespace LiveChat.Infrastructure.Persistence.Configurations
                     "[AttachmentType] IN (1, 2, 3)");
 
                 table.HasCheckConstraint(
-                    "CK_ChatAttachments_Duration",
-                    "([AttachmentType] = 3 AND [DurationSeconds] > 0) OR " +
-                    "([AttachmentType] IN (1, 2) AND [DurationSeconds] IS NULL)");
+      "CK_ChatAttachments_Duration",
+      "([AttachmentType] = 3 AND [DurationSeconds] > 0) OR " +
+      "([AttachmentType] IN (1, 2) AND [DurationSeconds] IS NULL)");
             });
 
             builder.HasKey(x => x.Id);

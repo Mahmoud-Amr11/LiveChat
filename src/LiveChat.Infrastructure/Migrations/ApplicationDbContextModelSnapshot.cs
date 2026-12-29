@@ -161,6 +161,10 @@ namespace LiveChat.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("UserId")
+                        .IsUnique()
+                        .HasFilter("[Status] IN (1, 2)");
+
                     b.HasIndex("AssignedAdminId", "Status");
 
                     b.HasIndex("Status", "ExpiresAt");

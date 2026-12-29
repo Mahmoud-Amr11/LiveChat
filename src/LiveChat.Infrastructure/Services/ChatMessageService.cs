@@ -241,13 +241,13 @@ namespace LiveChat.Infrastructure.Services
         }
 
         private static ChatMessageResponse MapToResponse(
-            ChatMessage message)
+     ChatMessage message)
         {
             return new ChatMessageResponse
             {
                 Id = message.Id,
                 ChatSessionId = message.ChatSessionId,
-                SenderUserId = message.SenderUserId!.Value,
+                SenderUserId = message.SenderUserId,
                 SenderType = message.SenderType.ToString(),
                 MessageType = message.MessageType.ToString(),
                 Content = message.Content ?? string.Empty,

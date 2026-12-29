@@ -1,4 +1,5 @@
-﻿namespace LiveChat.Application.ChatMessages.DTOs
+﻿
+namespace LiveChat.Application.ChatMessages.DTOs
 {
     public class ChatMessageResponse
     {
@@ -6,7 +7,7 @@
 
         public Guid ChatSessionId { get; set; }
 
-        public Guid SenderUserId { get; set; }
+        public Guid? SenderUserId { get; set; }
 
         public string SenderType { get; set; } = string.Empty;
 

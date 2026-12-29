@@ -1,4 +1,5 @@
-﻿using LiveChat.Application.Authentication;
+﻿
+using LiveChat.Application.Authentication;
 using LiveChat.Application.ChatMessages.Interfaces;
 using LiveChat.Application.ChatSessions.Interfaces;
 using LiveChat.Domain.Enums;
@@ -12,6 +13,9 @@ namespace LiveChat.Api.Hubs
     [Authorize]
     public class ChatHub : Hub
     {
+        private const string JoinedSessionKeyPrefix =
+            "LiveChat.JoinedSession:";
+
         private readonly IChatSessionAccessService _accessService;
         private readonly IChatMessageService _messageService;
 
@@ -22,7 +26,6 @@ namespace LiveChat.Api.Hubs
             _accessService = accessService;
             _messageService = messageService;
         }
-
 
         public async Task JoinChatSession(Guid chatSessionId)
         {
@@ -44,21 +47,38 @@ namespace LiveChat.Api.Hubs
                 Context.ConnectionId,
                 GetGroupName(chatSessionId),
                 Context.ConnectionAborted);
+
+
+            Context.Items[GetJoinedSessionKey(chatSessionId)] = true;
         }
 
         public async Task LeaveChatSession(Guid chatSessionId)
         {
+            if (!HasJoinedChatSession(chatSessionId))
+                return;
+
             await Groups.RemoveFromGroupAsync(
                 Context.ConnectionId,
                 GetGroupName(chatSessionId),
                 Context.ConnectionAborted);
+
+            Context.Items.Remove(
+                GetJoinedSessionKey(chatSessionId));
         }
 
         public async Task SendTextMessage(
             Guid chatSessionId,
             string content)
         {
+
+            if (!HasJoinedChatSession(chatSessionId))
+            {
+                throw new HubException(
+                    "You must join the chat session before sending messages.");
+            }
+
             var sender = GetCurrentSender();
+
 
             var canAccess = await _accessService.CanAccessAsync(
                 chatSessionId,
@@ -105,6 +125,17 @@ namespace LiveChat.Api.Hubs
             {
                 throw new HubException(ex.Message);
             }
+        }
+
+        private bool HasJoinedChatSession(Guid chatSessionId)
+        {
+            return Context.Items.ContainsKey(
+                GetJoinedSessionKey(chatSessionId));
+        }
+
+        private static string GetJoinedSessionKey(Guid chatSessionId)
+        {
+            return $"{JoinedSessionKeyPrefix}{chatSessionId:D}";
         }
 
         private (Guid UserId, SenderType SenderType) GetCurrentSender()
