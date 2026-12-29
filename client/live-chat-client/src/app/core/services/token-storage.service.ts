@@ -1,3 +1,4 @@
+
 import { Injectable } from '@angular/core';
 import { AuthResponse } from '../../features/auth/models/auth.models';
 
@@ -32,18 +33,38 @@ export class TokenStorageService {
         }
     }
 
-    // Get access token only
+    // Check whether token is valid and not expired
+    hasToken(): boolean {
+        const auth = this.getAuth();
+
+        if (!auth?.accessToken || !auth.expiresAtUtc) {
+            return false;
+        }
+
+        const expirationTime = new Date(auth.expiresAtUtc).getTime();
+
+        if (
+            !Number.isFinite(expirationTime) ||
+            expirationTime <= Date.now()
+        ) {
+            this.clear();
+            return false;
+        }
+
+        return true;
+    }
+
+    // Get valid access token only
     getAccessToken(): string | null {
+        if (!this.hasToken()) {
+            return null;
+        }
+
         return this.getAuth()?.accessToken ?? null;
     }
 
     // Clear authentication data
     clear(): void {
         sessionStorage.removeItem(this.storageKey);
-    }
-
-    // Check whether token exists
-    hasToken(): boolean {
-        return this.getAccessToken() !== null;
     }
 }

@@ -1,7 +1,9 @@
 ﻿using LiveChat.Application.Authentication.Interfaces;
+using LiveChat.Application.ChatSettings.Interfaces;
 using LiveChat.Infrastructure.Identity;
 using LiveChat.Infrastructure.Persistence;
 using LiveChat.Infrastructure.Security;
+using LiveChat.Infrastructure.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -18,7 +20,7 @@ namespace LiveChat.Infrastructure
         {
             services.AddPersistence(configuration).
             AddIdentity(configuration);
-
+            services.AddScoped<IChatSettingsService, ChatSettingsService>();
             return services;
         }
         private static IServiceCollection AddPersistence(this IServiceCollection services, IConfiguration configuration)

@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 namespace LiveChat.Infrastructure.Persistence.Configurations
 {
     public class ChatSettingsConfiguration
-        : IEntityTypeConfiguration<ChatSettings>
+      : IEntityTypeConfiguration<ChatSettings>
     {
         public void Configure(EntityTypeBuilder<ChatSettings> builder)
         {
@@ -47,6 +47,18 @@ namespace LiveChat.Infrastructure.Persistence.Configurations
                 .WithMany()
                 .HasForeignKey(x => x.UpdatedByAdminId)
                 .OnDelete(DeleteBehavior.SetNull);
+
+
+            builder.HasData(new ChatSettings
+            {
+                Id = 1,
+                MaxUserMessageLength = 1000,
+                MaxUserChatDurationMinutes = 30,
+                UpdatedAt = new DateTime(
+                    2026, 12, 29, 0, 0, 0, DateTimeKind.Utc),
+                UpdatedByAdminId = null
+            });
         }
     }
 }
+

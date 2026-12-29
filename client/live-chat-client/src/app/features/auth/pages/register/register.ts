@@ -10,7 +10,7 @@ import {
   Validators
 } from '@angular/forms';
 
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
@@ -52,6 +52,7 @@ const passwordsMatchValidator: ValidatorFn = (
 export class Register {
 
   private readonly fb = inject(FormBuilder);
+  private readonly router = inject(Router);
   private readonly authApi = inject(AuthApiService);
   private readonly tokenStorage = inject(TokenStorageService);
 
@@ -149,11 +150,14 @@ export class Register {
 
         this.successMessage.set('Account created successfully.');
         this.isSubmitting.set(false);
+
+        // 6. Navigate to Dashboard after successful registration
+        this.router.navigate(['/dashboard']);
       },
 
       error: (error: HttpErrorResponse) => {
 
-        // 6. Handle backend errors
+        // 7. Handle backend errors
         this.errorMessage.set(this.getErrorMessage(error));
 
         this.isSubmitting.set(false);

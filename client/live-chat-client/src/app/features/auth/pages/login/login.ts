@@ -1,3 +1,4 @@
+
 import { Component, inject, signal } from '@angular/core';
 
 import {
@@ -6,7 +7,7 @@ import {
   Validators
 } from '@angular/forms';
 
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { HttpErrorResponse } from '@angular/common/http';
 
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -32,19 +33,14 @@ import { TokenStorageService } from '../../../../core/services/token-storage.ser
 export class Login {
 
   private readonly fb = inject(FormBuilder);
-
+  private readonly router = inject(Router);
   private readonly authApi = inject(AuthApiService);
-
   private readonly tokenStorage = inject(TokenStorageService);
 
   readonly isPasswordVisible = signal(false);
-
   readonly isSubmitting = signal(false);
-
   readonly errorMessage = signal<string | null>(null);
-
   readonly successMessage = signal<string | null>(null);
-
 
   // Login Form
   readonly loginForm = this.fb.nonNullable.group({
@@ -68,12 +64,10 @@ export class Login {
 
   });
 
-
   // Toggle Password Visibility
   togglePasswordVisibility(): void {
     this.isPasswordVisible.update(value => !value);
   }
-
 
   // Login
   onSubmit(): void {
@@ -101,11 +95,12 @@ export class Login {
         // Store JWT and user information
         this.tokenStorage.save(response);
 
-        this.successMessage.set(
-          'Login successful.'
-        );
+        this.successMessage.set('Login successful.');
 
         this.isSubmitting.set(false);
+
+        // Navigate to Dashboard after successful login
+        this.router.navigate(['/dashboard']);
 
       },
 
@@ -122,7 +117,6 @@ export class Login {
     });
 
   }
-
 
   // Handle API Errors
   private getErrorMessage(error: HttpErrorResponse): string {

@@ -206,6 +206,15 @@ namespace LiveChat.Infrastructure.Migrations
 
                             t.HasCheckConstraint("CK_ChatSettings_MaxMessageLength", "[MaxUserMessageLength] BETWEEN 1 AND 4000");
                         });
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            MaxUserChatDurationMinutes = 30,
+                            MaxUserMessageLength = 1000,
+                            UpdatedAt = new DateTime(2026, 12, 29, 0, 0, 0, 0, DateTimeKind.Utc)
+                        });
                 });
 
             modelBuilder.Entity("LiveChat.Infrastructure.Identity.ApplicationUser", b =>
