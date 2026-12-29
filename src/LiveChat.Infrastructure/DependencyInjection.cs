@@ -1,4 +1,5 @@
 ﻿using LiveChat.Application.Authentication.Interfaces;
+using LiveChat.Application.ChatMessages.Interfaces;
 using LiveChat.Application.ChatSettings.Interfaces;
 using LiveChat.Infrastructure.Identity;
 using LiveChat.Infrastructure.Persistence;
@@ -21,6 +22,7 @@ namespace LiveChat.Infrastructure
             services.AddPersistence(configuration).
             AddIdentity(configuration);
             services.AddScoped<IChatSettingsService, ChatSettingsService>();
+            services.AddScoped<IChatMessageService, ChatMessageService>();
             return services;
         }
         private static IServiceCollection AddPersistence(this IServiceCollection services, IConfiguration configuration)
