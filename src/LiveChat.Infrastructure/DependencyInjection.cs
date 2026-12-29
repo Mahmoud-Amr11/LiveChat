@@ -1,5 +1,6 @@
 ﻿using LiveChat.Application.Authentication.Interfaces;
 using LiveChat.Application.ChatMessages.Interfaces;
+using LiveChat.Application.ChatSessions.Interfaces;
 using LiveChat.Application.ChatSettings.Interfaces;
 using LiveChat.Infrastructure.Identity;
 using LiveChat.Infrastructure.Persistence;
@@ -23,6 +24,14 @@ namespace LiveChat.Infrastructure
             AddIdentity(configuration);
             services.AddScoped<IChatSettingsService, ChatSettingsService>();
             services.AddScoped<IChatMessageService, ChatMessageService>();
+            services.AddScoped<IChatSettingsService, ChatSettingsService>();
+
+            services.AddScoped<IChatMessageService, ChatMessageService>();
+
+            services.AddScoped<IChatSessionAccessService, ChatSessionAccessService>();
+            services.AddScoped<IChatSettingsService, ChatSettingsService>();
+            services.AddScoped<IChatMessageService, ChatMessageService>();
+            services.AddScoped<IChatSessionService, ChatSessionService>();
             return services;
         }
         private static IServiceCollection AddPersistence(this IServiceCollection services, IConfiguration configuration)
