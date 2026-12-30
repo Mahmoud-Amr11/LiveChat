@@ -5,7 +5,7 @@ namespace LiveChat.Application.ChatMessages.Interfaces
 {
     public interface IChatAttachmentService
     {
-        Task<ChatAttachmentResponse> UploadAsync(
+        Task<ChatMessageResponse> UploadAsync(
             Guid chatSessionId,
             Guid senderId,
             SenderType senderType,

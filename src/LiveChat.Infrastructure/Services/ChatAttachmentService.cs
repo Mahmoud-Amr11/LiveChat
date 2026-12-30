@@ -26,7 +26,7 @@ namespace LiveChat.Infrastructure.Services
             _logger = logger;
         }
 
-        public async Task<ChatAttachmentResponse> UploadAsync(
+        public async Task<ChatMessageResponse> UploadAsync(
             Guid chatSessionId,
             Guid senderId,
             SenderType senderType,
@@ -62,7 +62,6 @@ namespace LiveChat.Infrastructure.Services
             }
 
             var safeFileName = SanitizeFileName(originalFileName);
-
             var normalizedContentType = NormalizeContentType(contentType);
 
             ValidateAttachment(
@@ -222,7 +221,7 @@ namespace LiveChat.Infrastructure.Services
 
                 await transaction.CommitAsync(cancellationToken);
 
-                return MapToResponse(attachment);
+                return MapToMessageResponse(message);
             }
             catch
             {
@@ -527,18 +526,32 @@ namespace LiveChat.Infrastructure.Services
                    status == ChatStatus.Active;
         }
 
-        private static ChatAttachmentResponse MapToResponse(
-            ChatAttachment attachment)
+        private static ChatMessageResponse MapToMessageResponse(
+            ChatMessage message)
         {
-            return new ChatAttachmentResponse
+            return new ChatMessageResponse
             {
-                Id = attachment.Id,
-                AttachmentType = attachment.AttachmentType.ToString(),
-                OriginalFileName = attachment.OriginalFileName,
-                ContentType = attachment.ContentType,
-                SizeInBytes = attachment.SizeInBytes,
-                UploadedAtUtc = attachment.UploadedAt,
-                DurationSeconds = attachment.DurationSeconds
+                Id = message.Id,
+                ChatSessionId = message.ChatSessionId,
+                SenderUserId = message.SenderUserId,
+                SenderType = message.SenderType.ToString(),
+                MessageType = message.MessageType.ToString(),
+                Content = message.Content ?? string.Empty,
+                SentAtUtc = message.SentAt,
+                SeenAtUtc = message.SeenAt,
+                Attachments = message.Attachments
+                    .Select(attachment => new ChatAttachmentResponse
+                    {
+                        Id = attachment.Id,
+                        AttachmentType =
+                            attachment.AttachmentType.ToString(),
+                        OriginalFileName = attachment.OriginalFileName,
+                        ContentType = attachment.ContentType,
+                        SizeInBytes = attachment.SizeInBytes,
+                        UploadedAtUtc = attachment.UploadedAt,
+                        DurationSeconds = attachment.DurationSeconds
+                    })
+                    .ToArray()
             };
         }
     }

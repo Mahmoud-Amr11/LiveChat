@@ -52,7 +52,7 @@ namespace LiveChat.Api.Controllers
 
             await using var fileStream = file.OpenReadStream();
 
-            var attachment = await _attachmentService.UploadAsync(
+            var message = await _attachmentService.UploadAsync(
                 chatSessionId,
                 requesterId,
                 senderType,
@@ -66,15 +66,11 @@ namespace LiveChat.Api.Controllers
             await _hubContext.Clients
                 .Group(ChatHub.GetSessionGroupName(chatSessionId))
                 .SendAsync(
-                    "AttachmentUploaded",
-                    new
-                    {
-                        ChatSessionId = chatSessionId,
-                        Attachment = attachment
-                    },
+                    "ReceiveMessage",
+                    message,
                     cancellationToken);
 
-            return Ok(attachment);
+            return Ok(message);
         }
 
         [HttpGet("chat-attachments/{attachmentId:guid}")]
