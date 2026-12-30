@@ -50,7 +50,7 @@ namespace LiveChat.Api.Hubs
                     AdminsGroupName,
                     Context.ConnectionAborted);
 
-                // Send the current online users to this Admin.
+
                 await Clients.Caller.SendAsync(
                     "OnlineUsersSnapshot",
                     _onlineUsersTracker.GetOnlineUsers(),
@@ -72,7 +72,6 @@ namespace LiveChat.Api.Hubs
                     displayName,
                     email);
 
-                // Notify Admins only on the first active connection.
                 if (result.BecameOnline)
                 {
                     await Clients.Group(AdminsGroupName).SendAsync(
@@ -152,7 +151,7 @@ namespace LiveChat.Api.Hubs
         {
             var sender = GetCurrentSender();
 
-            // Always validate access on the server.
+
             var canAccess = await _accessService.CanAccessAsync(
                 chatSessionId,
                 sender.UserId,
@@ -165,9 +164,7 @@ namespace LiveChat.Api.Hubs
                     "You are not allowed to send messages in this chat.");
             }
 
-            // Ensure this connection is in the chat group.
-            // This also handles reconnects where the old connection
-            // had already joined the session.
+
             await Groups.AddToGroupAsync(
                 Context.ConnectionId,
                 GetSessionGroupName(chatSessionId),
@@ -231,8 +228,7 @@ namespace LiveChat.Api.Hubs
                     messageIds ?? Array.Empty<Guid>(),
                     Context.ConnectionAborted);
 
-                // Notify both participants so the sender's UI
-                // can update Sent to Seen immediately.
+
                 if (result.MessageIds.Count > 0)
                 {
                     await Clients

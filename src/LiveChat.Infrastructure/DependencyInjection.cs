@@ -32,6 +32,9 @@ namespace LiveChat.Infrastructure
             services.AddScoped<IChatSettingsService, ChatSettingsService>();
             services.AddScoped<IChatMessageService, ChatMessageService>();
             services.AddScoped<IChatSessionService, ChatSessionService>();
+            services.AddScoped<
+                 IChatSessionClosureService,
+                 ChatSessionClosureService>();
             return services;
         }
         private static IServiceCollection AddPersistence(this IServiceCollection services, IConfiguration configuration)
