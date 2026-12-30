@@ -1,276 +1,209 @@
 <main class="chat-page">
-
     <header class="chat-topbar">
-
         <div>
             <h1 class="brand-title">LiveChat</h1>
-            <p class="brand-subtitle">
-                Welcome, {{ auth?.displayName }}
-            </p>
+            <p class="brand-subtitle">Welcome, {{ auth?.displayName }}</p>
         </div>
-
-        <button type="button" class="logout-button" (click)="logout()">
-            Logout
-        </button>
-
+        <button type="button" class="logout-button" (click)="logout()">Logout</button>
     </header>
 
     <section class="chat-content">
-
         @if (loading()) {
-
         <div class="state-card">
             <div class="loader"></div>
             <p>Loading your chat...</p>
         </div>
-
         } @else if (!session()) {
-
         <div class="start-card">
-
-            <div class="chat-icon">
-                <span>💬</span>
-            </div>
-
+            <div class="chat-icon"><span>💬</span></div>
             <h2>How can we help you?</h2>
-
-            <p>
-                Start a conversation with our support team.
-                An Admin will join your chat shortly.
-            </p>
+            <p>Start a conversation with our support team. An Admin will join your chat shortly.</p>
 
             @if (errorMessage()) {
-            <div class="error-message">
-                {{ errorMessage() }}
-            </div>
+            <div class="error-message">{{ errorMessage() }}</div>
             }
 
             <button type="button" class="start-button" (click)="startChat()" [disabled]="openingChat()">
-
-                {{
-                openingChat()
-                ? 'Opening chat...'
-                : 'Start Chat'
-                }}
-
+                {{ openingChat() ? 'Opening chat...' : 'Start Chat' }}
             </button>
-
         </div>
-
         } @else {
-
         <section class="chat-card">
-
             <header class="chat-header">
-
-                <div class="support-avatar">
-                    <span>CS</span>
-                </div>
-
+                <div class="support-avatar"><span>CS</span></div>
                 <div class="support-info">
-
                     <h2>Customer Support</h2>
-
                     <div class="connection-status">
-
                         @if (isWaitingForAdmin()) {
-
                         <span class="status-dot waiting-dot"></span>
                         <span>Waiting for an Admin</span>
-
                         } @else if (isClosed()) {
-
                         <span class="status-dot closed-dot"></span>
-
-                        <span>
-                            {{
-                            session()?.status === 'Expired'
-                            ? 'Chat duration has expired'
-                            : 'This conversation is closed'
-                            }}
-                        </span>
-
+                        <span>{{ session()?.status === 'Expired' ? 'Chat duration has expired' : 'This conversation is
+                            closed' }}</span>
                         } @else {
-
                         <span class="status-dot active-dot"></span>
-
-                        <span>
-                            {{
-                            session()?.assignedAdminDisplayName
-                            || 'Support is connected'
-                            }}
-                        </span>
-
+                        <span>{{ session()?.assignedAdminDisplayName || 'Support is connected' }}</span>
                         }
-
                     </div>
-
                 </div>
-
                 <span class="session-status" [class.waiting-status]="isWaitingForAdmin()"
                     [class.active-status]="isActive()" [class.closed-status]="isClosed()">
-
                     {{ session()?.status }}
-
                 </span>
-
             </header>
 
             @if (isWaitingForAdmin()) {
-
             <div class="waiting-notice">
-                Your conversation is in the queue.
-                An Admin will respond as soon as possible.
+                Your conversation is in the queue. An Admin will respond as soon as possible.
             </div>
-
             }
 
             @if (isClosed()) {
-
             <div class="closed-notice">
-                @if (session()?.status === 'Expired') {
-                This conversation has expired. You can view previous messages, but you cannot send new messages.
-                } @else {
-                This conversation has been closed by the support team. You can view previous messages, but you cannot
-                send new messages.
-                }
+                <p>
+                    @if (session()?.status === 'Expired') {
+                    This conversation has expired. You can view previous messages, but you cannot send new messages.
+                    } @else {
+                    This conversation has been closed. You can view previous messages, but you cannot send new messages.
+                    }
+                </p>
+                <button type="button" class="start-new-chat-button" (click)="startChat()" [disabled]="openingChat()">
+                    {{ openingChat() ? 'Opening new chat...' : 'Start a new conversation' }}
+                </button>
             </div>
-
             }
 
             <div class="messages-area">
-
                 @for (message of messages(); track message.id) {
-
                 @if (isSystemMessage(message)) {
-
-                <div class="system-message">
-                    {{ message.content }}
-                </div>
-
+                <div class="system-message">{{ message.content }}</div>
                 } @else {
-
                 <div class="message-row" [class.my-message-row]="isMyMessage(message)">
-
                     <div class="message-bubble" [class.my-message]="isMyMessage(message)"
                         [class.admin-message]="!isMyMessage(message)">
-
                         @if (!isMyMessage(message)) {
-
-                        <p class="message-author">
-                            {{
-                            session()?.assignedAdminDisplayName
-                            || 'Support'
-                            }}
-                        </p>
-
+                        <p class="message-author">{{ session()?.assignedAdminDisplayName || 'Support' }}</p>
                         }
 
-                        <p class="message-content">
-                            {{ message.content }}
-                        </p>
+                        @if (message.content) {
+                        <p class="message-content">{{ message.content }}</p>
+                        }
+
+                        @for (attachment of message.attachments; track attachment.id) {
+                        <div class="attachment-card">
+                            @if (isImageAttachment(attachment)) {
+                            @if (getAttachmentUrl(attachment.id); as url) {
+                            <a [href]="url" [download]="attachment.originalFileName" target="_blank" rel="noopener">
+                                <img class="attachment-image" [src]="url" [alt]="attachment.originalFileName">
+                            </a>
+                            } @else if (isAttachmentLoading(attachment.id)) {
+                            <p class="attachment-loading">Loading image...</p>
+                            } @else {
+                            <p class="attachment-error">{{ getAttachmentError(attachment.id) || 'Image unavailable.' }}
+                            </p>
+                            }
+                            } @else if (isVoiceAttachment(attachment)) {
+                            @if (getAttachmentUrl(attachment.id); as url) {
+                            <audio class="attachment-audio" controls [src]="url"></audio>
+                            } @else if (isAttachmentLoading(attachment.id)) {
+                            <p class="attachment-loading">Loading voice message...</p>
+                            } @else {
+                            <p class="attachment-error">{{ getAttachmentError(attachment.id) || 'Voice message
+                                unavailable.' }}</p>
+                            }
+                            <p class="attachment-caption">Voice message · {{ formatDuration(attachment.durationSeconds)
+                                }}</p>
+                            } @else {
+                            @if (getAttachmentUrl(attachment.id); as url) {
+                            <a class="attachment-download" [href]="url" [download]="attachment.originalFileName">
+                                <span>📄 {{ attachment.originalFileName }}</span>
+                                <span>{{ formatFileSize(attachment.sizeInBytes) }} · Download</span>
+                            </a>
+                            } @else if (isAttachmentLoading(attachment.id)) {
+                            <p class="attachment-loading">Loading document...</p>
+                            } @else {
+                            <p class="attachment-error">{{ getAttachmentError(attachment.id) || 'Document unavailable.'
+                                }}</p>
+                            }
+                            }
+                        </div>
+                        }
 
                         <div class="message-time">
-
                             {{ formatTime(message.sentAtUtc) }}
-
                             @if (isMyMessage(message)) {
-                            <span class="message-delivery-status">
-                                · {{ message.deliveryStatus }}
-                            </span>
+                            <span class="message-delivery-status">· {{ message.seenAtUtc ? 'Seen' :
+                                (message.deliveryStatus || 'Sent') }}</span>
                             }
-
                         </div>
-
                     </div>
-
                 </div>
-
                 }
-
                 } @empty {
-
                 <div class="empty-messages">
-
                     <div class="empty-icon">👋</div>
-
                     <h3>Welcome to our support chat</h3>
-
-                    <p>
-                        Send us a message to get started.
-                    </p>
-
+                    <p>Send us a message to get started.</p>
                 </div>
-
                 }
-
             </div>
 
             @if (errorMessage()) {
+            <div class="inline-error">{{ errorMessage() }}</div>
+            }
 
-            <div class="inline-error">
-                {{ errorMessage() }}
+            @if (canSend()) {
+            <div class="attachment-toolbar">
+                <input #imagePicker type="file" hidden accept=".jpg,.jpeg,.png,.gif,.webp"
+                    (change)="onAttachmentSelected($event, AttachmentUploadType.Image)">
+                <input #documentPicker type="file" hidden accept=".pdf,.txt,.doc,.docx,.xls,.xlsx,.csv"
+                    (change)="onAttachmentSelected($event, AttachmentUploadType.Document)">
+
+                <button type="button" class="attachment-action" (click)="imagePicker.click()"
+                    [disabled]="uploading() || sending()">Image</button>
+                <button type="button" class="attachment-action" (click)="documentPicker.click()"
+                    [disabled]="uploading() || sending()">Document</button>
+
+                @if (isRecording()) {
+                <button type="button" class="recording-action" (click)="stopVoiceRecording()">
+                    Stop recording · {{ formatRecordingTime() }}
+                </button>
+                <button type="button" class="recording-cancel" (click)="cancelVoiceRecording()">Cancel</button>
+                } @else {
+                <button type="button" class="attachment-action" (click)="startVoiceRecording()"
+                    [disabled]="uploading() || sending()">Record voice</button>
+                }
+
+                @if (uploading()) {
+                <span class="uploading-label">Uploading...</span>
+                }
             </div>
-
             }
 
             <div class="composer-area">
-
                 <textarea rows="2" [value]="messageText()" (input)="onMessageInput($event)"
                     (keydown)="onMessageKeydown($event)" [attr.maxlength]="maxMessageLength()"
-                    [disabled]="sending() || isClosed()"
+                    [disabled]="sending() || !canSend() || uploading()"
                     [placeholder]="isClosed() ? 'This conversation is closed.' : 'Type your message...'">
-                    </textarea>
+                </textarea>
 
                 <div class="composer-footer">
-
                     <span class="character-count" [class.limit-reached]="remainingCharacters() <= 0">
-
-                        {{ remainingCharacters() }}
-                        characters remaining
-
+                        {{ remainingCharacters() }} characters remaining
                     </span>
-
                     <button type="button" class="send-button" (click)="sendMessage()"
-                        [disabled]="sending() || isClosed() || !messageText().trim()">
-
-                        {{ sending() ? 'Sending...' : 'Send' }}
-
-                        <span>➤</span>
-
+                        [disabled]="sending() || !canSend() || uploading() || !messageText().trim()">
+                        {{ sending() ? 'Sending...' : 'Send' }} <span>➤</span>
                     </button>
-
                 </div>
-
             </div>
 
             <footer class="chat-footer">
-
-                <span>
-                    Chat duration:
-                    {{ settings()?.maxUserChatDurationMinutes ?? '-' }}
-                    minutes
-                </span>
-
-                <span>
-                    Expires:
-                    {{ formatExpiry(session()!.expiresAtUtc) }}
-                </span>
-
+                <span>Chat duration: {{ settings()?.maxUserChatDurationMinutes ?? '-' }} minutes</span>
+                <span>Expires: {{ formatExpiry(session()!.expiresAtUtc) }}</span>
             </footer>
-
         </section>
-
         }
-
-        @if (errorMessage() && session()) {
-
-        <div class="bottom-error">
-            {{ errorMessage() }}
-        </div>
-
-        }
-
     </section>
-
 </main>

@@ -25,7 +25,15 @@ import {
     OnlineUserPresence,
     MessagesSeenEvent
 } from '../../models/chat-session.models';
+import { ChatApiService } from '../../../chat/data-access/chat-api.service';
+import { ChatAttachmentApiService } from '../../../chat/data-access/chat-attachment-api.service';
 
+import {
+    AttachmentUploadType,
+    ChatAttachment,
+    ChatSettings,
+    UpdateChatSettingsRequest
+} from '../../../chat/models/chat.models';
 @Component({
     selector: 'app-admin-dashboard',
     standalone: true,
@@ -34,7 +42,9 @@ import {
     styleUrl: './admin-dashboard.scss'
 })
 export class AdminDashboard implements OnInit {
-
+    readonly AttachmentUploadType = AttachmentUploadType;
+private readonly chatApi = inject(ChatApiService);
+    private readonly attachmentApi = inject(ChatAttachmentApiService);
     private readonly api = inject(ChatSessionApiService);
     private readonly tokenStorage = inject(TokenStorageService);
     private readonly realtime = inject(ChatRealtimeService);
@@ -47,8 +57,14 @@ export class AdminDashboard implements OnInit {
     readonly sessions = signal<ChatSession[]>([]);
     readonly onlineUsers = signal<OnlineUserPresence[]>([]);
 
+    readonly openChats = signal<ChatSession[]>([]);
     readonly selectedSession = signal<ChatSession | null>(null);
+
     readonly messages = signal<ChatMessage[]>([]);
+    readonly messagesBySession = signal<Record<string, ChatMessage[]>>({});
+    readonly unreadCounts = signal<Record<string, number>>({});
+    readonly draftsBySession = signal<Record<string, string>>({});
+
     readonly messageText = signal('');
 
     readonly loading = signal(false);
@@ -60,7 +76,20 @@ export class AdminDashboard implements OnInit {
     readonly successMessage = signal<string | null>(null);
 
     private readonly pendingSeenMessageIds = new Set<string>();
+readonly chatSettings = signal<ChatSettings | null>(null);
 
+readonly settingsMessageLength = signal<number | null>(null);
+readonly settingsDurationMinutes = signal<number | null>(null);
+
+readonly settingsLoading = signal(false);
+readonly settingsSaving = signal(false);
+
+readonly settingsError = signal<string | null>(null);
+readonly settingsSuccess = signal<string | null>(null);
+    readonly uploading = signal(false);
+    readonly maxMessageLength = computed(() => this.chatSettings()?.maxUserMessageLength ?? 4000);
+    readonly attachmentUrls = signal<Record<string, string>>({});
+    readonly attachmentErrors = signal<Record<string, string>>({});
     readonly waitingSessions = computed(() =>
         this.sessions().filter(
             session => session.status === 'WaitingForAdmin'
@@ -96,6 +125,7 @@ export class AdminDashboard implements OnInit {
         });
 
         this.loadSessions();
+        this.loadSettings();
 
         this.realtime.onlineUsers$
             .pipe(takeUntilDestroyed(this.destroyRef))
@@ -106,45 +136,33 @@ export class AdminDashboard implements OnInit {
         this.realtime.sessionCreated$
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe(session => {
-
-                this.sessions.update(current => {
-                    const exists = current.some(
-                        item => item.id === session.id
-                    );
-
-                    if (exists) {
-                        return current.map(item =>
-                            item.id === session.id ? session : item
-                        );
-                    }
-
-                    return [...current, session];
-                });
+                this.updateSessionState(session);
             });
 
         this.realtime.sessionUpdated$
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe(session => {
 
-                this.sessions.update(current => {
-                    const exists = current.some(
-                        item => item.id === session.id
-                    );
+                this.updateSessionState(session);
 
-                    if (!exists) {
-                        return session.status === 'WaitingForAdmin' ||
-                            session.status === 'Active'
-                            ? [...current, session]
-                            : current;
-                    }
+                if (
+                    session.status === 'Closed' ||
+                    session.status === 'Expired'
+                ) {
+                    this.messageText.set('');
 
-                    return current.map(item =>
-                        item.id === session.id ? session : item
-                    );
-                });
+                    this.draftsBySession.update(current => ({
+                        ...current,
+                        [session.id]: ''
+                    }));
 
-                if (this.selectedSession()?.id === session.id) {
-                    this.selectedSession.set(session);
+                    void this.realtime.leaveSession(session.id)
+                        .catch(error => {
+                            console.error(
+                                'Failed to leave closed chat:',
+                                error
+                            );
+                        });
                 }
             });
 
@@ -152,32 +170,135 @@ export class AdminDashboard implements OnInit {
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe(message => {
 
-                if (
-                    this.selectedSession()?.id !== message.chatSessionId
-                ) {
+                const isOpen = this.openChats().some(
+                    chat => chat.id === message.chatSessionId
+                );
+
+                if (!isOpen) {
                     return;
                 }
 
                 this.appendMessage(message);
 
                 if (message.senderType === 'User') {
-                    void this.markIncomingMessagesAsSeen([message]);
+
+                    if (
+                        this.selectedSession()?.id === message.chatSessionId
+                    ) {
+                        void this.markIncomingMessagesAsSeen(
+                            message.chatSessionId,
+                            [message]
+                        );
+                    } else {
+                        this.unreadCounts.update(current => ({
+                            ...current,
+                            [message.chatSessionId]:
+                                (current[message.chatSessionId] ?? 0) + 1
+                        }));
+                    }
                 }
             });
 
         this.realtime.messagesSeen$
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe(event => {
-
-                if (
-                    this.selectedSession()?.id !== event.chatSessionId
-                ) {
-                    return;
-                }
-
                 this.applyMessagesSeen(event);
             });
     }
+
+    private loadSettings(): void {
+        this.settingsLoading.set(true);
+        this.chatApi.getSettings().subscribe({
+            next: settings => {
+                this.chatSettings.set(settings);
+                this.settingsMessageLength.set(settings.maxUserMessageLength);
+                this.settingsDurationMinutes.set(settings.maxUserChatDurationMinutes);
+                this.settingsLoading.set(false);
+            },
+            error: error => {
+                this.settingsError.set(this.getErrorMessage(error));
+                this.settingsLoading.set(false);
+            }
+        });
+    }
+
+    async saveSettings(): Promise<void> {
+        const maxUserMessageLength = this.settingsMessageLength();
+        const maxUserChatDurationMinutes = this.settingsDurationMinutes();
+        if (maxUserMessageLength === null || maxUserChatDurationMinutes === null ||
+            maxUserMessageLength < 1 || maxUserMessageLength > 4000 || maxUserChatDurationMinutes < 1) {
+            this.settingsError.set('Enter a message limit from 1 to 4000 and a chat duration of at least 1 minute.');
+            return;
+        }
+        this.settingsSaving.set(true);
+        this.settingsError.set(null);
+        this.settingsSuccess.set(null);
+        try {
+            const settings = await firstValueFrom(this.chatApi.updateSettings({ maxUserMessageLength, maxUserChatDurationMinutes }));
+            this.chatSettings.set(settings);
+            this.settingsMessageLength.set(settings.maxUserMessageLength);
+            this.settingsDurationMinutes.set(settings.maxUserChatDurationMinutes);
+            this.settingsSuccess.set('Chat settings saved.');
+        } catch (error) {
+            this.settingsError.set(this.getErrorMessage(error));
+        } finally {
+            this.settingsSaving.set(false);
+        }
+    }
+
+    onSettingInput(event: Event, field: 'length' | 'duration'): void {
+        const value = Number((event.target as HTMLInputElement).value);
+        if (field === 'length') this.settingsMessageLength.set(Number.isFinite(value) ? value : null);
+        else this.settingsDurationMinutes.set(Number.isFinite(value) ? value : null);
+    }
+
+    async onAttachmentSelected(event: Event, type: AttachmentUploadType): Promise<void> {
+        const input = event.target as HTMLInputElement;
+        const file = input.files?.[0];
+        input.value = '';
+        const session = this.selectedSession();
+        if (!file || !session) return;
+        if (file.size <= 0 || file.size > 10 * 1024 * 1024) {
+            this.errorMessage.set('Files must be between 1 byte and 10 MB.');
+            return;
+        }
+        const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+        const allowed = type === AttachmentUploadType.Image
+            ? ['jpg', 'jpeg', 'png', 'gif', 'webp']
+            : ['pdf', 'txt', 'doc', 'docx', 'xls', 'xlsx', 'csv'];
+        if (!allowed.includes(ext)) {
+            this.errorMessage.set('This file type is not supported.');
+            return;
+        }
+        this.uploading.set(true);
+        this.errorMessage.set(null);
+        try {
+            const message = await firstValueFrom(this.attachmentApi.upload(session.id, file, type));
+            this.appendMessage(message);
+            this.loadAttachmentUrls([message]);
+        } catch (error) {
+            this.errorMessage.set(this.getErrorMessage(error));
+        } finally {
+            this.uploading.set(false);
+        }
+    }
+
+    private loadAttachmentUrls(messages: ChatMessage[]): void {
+        for (const attachment of messages.flatMap(message => message.attachments ?? [])) {
+            if (this.attachmentUrls()[attachment.id]) continue;
+            this.attachmentApi.download(attachment.id).subscribe({
+                next: blob => this.attachmentUrls.update(urls => ({ ...urls, [attachment.id]: URL.createObjectURL(blob) })),
+                error: () => this.attachmentErrors.update(errors => ({ ...errors, [attachment.id]: 'Could not load this attachment.' }))
+            });
+        }
+    }
+
+    getAttachmentUrl(id: string): string | null { return this.attachmentUrls()[id] ?? null; }
+    getAttachmentError(id: string): string | null { return this.attachmentErrors()[id] ?? null; }
+    isImageAttachment(attachment: ChatAttachment): boolean { return attachment.attachmentType === 'Image'; }
+    isVoiceAttachment(attachment: ChatAttachment): boolean { return attachment.attachmentType === 'Voice'; }
+    formatFileSize(bytes: number): string { return bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`; }
+    formatDuration(seconds: number | null): string { const total = Math.max(0, seconds ?? 0); return `${Math.floor(total / 60).toString().padStart(2, '0')}:${(total % 60).toString().padStart(2, '0')}`; }
 
     loadSessions(): void {
 
@@ -207,6 +328,15 @@ export class AdminDashboard implements OnInit {
 
     async openChat(session: ChatSession): Promise<void> {
 
+        const existingTab = this.openChats().find(
+            chat => chat.id === session.id
+        );
+
+        if (existingTab) {
+            this.selectChatTab(existingTab);
+            return;
+        }
+
         if (this.openingChatId()) {
             return;
         }
@@ -226,10 +356,6 @@ export class AdminDashboard implements OnInit {
         this.errorMessage.set(null);
         this.successMessage.set(null);
 
-        this.selectedSession.set(session);
-        this.messages.set([]);
-        this.pendingSeenMessageIds.clear();
-
         try {
 
             let currentSession = session;
@@ -240,20 +366,36 @@ export class AdminDashboard implements OnInit {
                     this.api.assignToMe(session.id)
                 );
 
-                this.sessions.update(items =>
-                    items.map(item =>
-                        item.id === currentSession.id
-                            ? currentSession
-                            : item
-                    )
-                );
+                this.updateSessionState(currentSession);
 
                 this.successMessage.set(
                     `You are now assigned to ${currentSession.userDisplayName}.`
                 );
             }
 
+            this.openChats.update(current => [
+                ...current.filter(item => item.id !== currentSession.id),
+                currentSession
+            ]);
+
+            this.messagesBySession.update(current => ({
+                ...current,
+                [currentSession.id]:
+                    current[currentSession.id] ?? []
+            }));
+
+            this.unreadCounts.update(current => ({
+                ...current,
+                [currentSession.id]: current[currentSession.id] ?? 0
+            }));
+
             this.selectedSession.set(currentSession);
+            this.messages.set(
+                this.messagesBySession()[currentSession.id] ?? []
+            );
+            this.messageText.set(
+                this.draftsBySession()[currentSession.id] ?? ''
+            );
 
             await this.realtime.joinSession(currentSession.id);
 
@@ -261,13 +403,16 @@ export class AdminDashboard implements OnInit {
                 this.api.getMessages(currentSession.id)
             );
 
+            const liveMessages =
+                this.messagesBySession()[currentSession.id] ?? [];
+
             const byId = new Map<string, ChatMessage>();
 
             for (const message of history) {
                 byId.set(message.id, message);
             }
 
-            for (const liveMessage of this.messages()) {
+            for (const liveMessage of liveMessages) {
 
                 const existing = byId.get(liveMessage.id);
 
@@ -296,9 +441,18 @@ export class AdminDashboard implements OnInit {
                         new Date(b.sentAtUtc).getTime()
                 );
 
-            this.messages.set(sortedMessages);
+            this.setSessionMessages(
+                currentSession.id,
+                sortedMessages
+            );
+            this.loadAttachmentUrls(sortedMessages);
 
-            await this.markIncomingMessagesAsSeen(sortedMessages);
+            if (this.selectedSession()?.id === currentSession.id) {
+                await this.markIncomingMessagesAsSeen(
+                    currentSession.id,
+                    sortedMessages
+                );
+            }
 
         } catch (error) {
 
@@ -311,6 +465,39 @@ export class AdminDashboard implements OnInit {
         } finally {
 
             this.openingChatId.set(null);
+        }
+    }
+
+    selectChatTab(session: ChatSession): void {
+
+        const currentSession = this.openChats().find(
+            chat => chat.id === session.id
+        );
+
+        if (!currentSession) {
+            return;
+        }
+
+        this.selectedSession.set(currentSession);
+
+        this.messages.set(
+            this.messagesBySession()[currentSession.id] ?? []
+        );
+
+        this.messageText.set(
+            this.draftsBySession()[currentSession.id] ?? ''
+        );
+
+        this.unreadCounts.update(current => ({
+            ...current,
+            [currentSession.id]: 0
+        }));
+
+        if (currentSession.status === 'Active') {
+            void this.markIncomingMessagesAsSeen(
+                currentSession.id,
+                this.messages()
+            );
         }
     }
 
@@ -330,26 +517,14 @@ export class AdminDashboard implements OnInit {
                 this.api.closeSession(session.id)
             );
 
-            this.sessions.update(current => {
-                const exists = current.some(
-                    item => item.id === closedSession.id
-                );
+            this.updateSessionState(closedSession);
 
-                if (!exists) {
-                    return [...current, closedSession];
-                }
+            this.messageText.set('');
 
-                return current.map(item =>
-                    item.id === closedSession.id
-                        ? closedSession
-                        : item
-                );
-            });
-
-            if (this.selectedSession()?.id === closedSession.id) {
-                this.selectedSession.set(closedSession);
-                this.messageText.set('');
-            }
+            this.draftsBySession.update(current => ({
+                ...current,
+                [closedSession.id]: ''
+            }));
 
             this.successMessage.set(
                 closedSession.status === 'Expired'
@@ -376,13 +551,65 @@ export class AdminDashboard implements OnInit {
             session.assignedAdminId === this.adminId;
     }
 
+    private updateSessionState(session: ChatSession): void {
+
+        this.sessions.update(current => {
+            const exists = current.some(
+                item => item.id === session.id
+            );
+
+            if (!exists) {
+                return session.status === 'WaitingForAdmin' ||
+                    session.status === 'Active'
+                    ? [...current, session]
+                    : current;
+            }
+
+            return current.map(item =>
+                item.id === session.id ? session : item
+            );
+        });
+
+        this.openChats.update(current =>
+            current.map(item =>
+                item.id === session.id ? session : item
+            )
+        );
+
+        if (this.selectedSession()?.id === session.id) {
+            this.selectedSession.set(session);
+        }
+    }
+
+    private setSessionMessages(
+        sessionId: string,
+        messages: ChatMessage[]
+    ): void {
+
+        this.messagesBySession.update(current => ({
+            ...current,
+            [sessionId]: messages
+        }));
+
+        if (this.selectedSession()?.id === sessionId) {
+            this.messages.set(messages);
+        }
+    }
+
     private async markIncomingMessagesAsSeen(
+        sessionId: string,
         messages: ChatMessage[]
     ): Promise<void> {
 
-        const sessionId = this.selectedSession()?.id;
+        const session = this.openChats().find(
+            chat => chat.id === sessionId
+        );
 
-        if (!sessionId) {
+        if (
+            !session ||
+            session.status !== 'Active' ||
+            this.selectedSession()?.id !== sessionId
+        ) {
             return;
         }
 
@@ -423,10 +650,7 @@ export class AdminDashboard implements OnInit {
 
     private applyMessagesSeen(event: MessagesSeenEvent): void {
 
-        if (
-            this.selectedSession()?.id !== event.chatSessionId ||
-            !event.messageIds?.length
-        ) {
+        if (!event.messageIds?.length) {
             return;
         }
 
@@ -435,16 +659,26 @@ export class AdminDashboard implements OnInit {
 
         const seenIds = new Set(event.messageIds);
 
-        this.messages.update(current =>
-            current.map(message =>
-                seenIds.has(message.id)
-                    ? {
-                        ...message,
-                        seenAtUtc,
-                        deliveryStatus: 'Seen'
-                    }
-                    : message
-            )
+        const currentMessages =
+            this.messagesBySession()[event.chatSessionId];
+
+        if (!currentMessages) {
+            return;
+        }
+
+        const updatedMessages = currentMessages.map(message =>
+            seenIds.has(message.id)
+                ? {
+                    ...message,
+                    seenAtUtc,
+                    deliveryStatus: 'Seen'
+                }
+                : message
+        );
+
+        this.setSessionMessages(
+            event.chatSessionId,
+            updatedMessages
         );
     }
 
@@ -501,6 +735,11 @@ export class AdminDashboard implements OnInit {
             return;
         }
 
+        if (content.length > this.maxMessageLength()) {
+            this.errorMessage.set(`Message cannot exceed ${this.maxMessageLength()} characters.`);
+            return;
+        }
+
         this.sending.set(true);
         this.errorMessage.set(null);
 
@@ -512,6 +751,11 @@ export class AdminDashboard implements OnInit {
             );
 
             this.messageText.set('');
+
+            this.draftsBySession.update(current => ({
+                ...current,
+                [session.id]: ''
+            }));
 
         } catch (error) {
 
@@ -528,8 +772,19 @@ export class AdminDashboard implements OnInit {
     }
 
     onMessageInput(event: Event): void {
+
         const input = event.target as HTMLTextAreaElement;
-        this.messageText.set(input.value);
+        const value = input.value;
+        const sessionId = this.selectedSession()?.id;
+
+        this.messageText.set(value);
+
+        if (sessionId) {
+            this.draftsBySession.update(current => ({
+                ...current,
+                [sessionId]: value
+            }));
+        }
     }
 
     onMessageKeydown(event: KeyboardEvent): void {
@@ -579,21 +834,26 @@ export class AdminDashboard implements OnInit {
 
     private appendMessage(message: ChatMessage): void {
 
-        this.messages.update(current => {
+        const currentMessages =
+            this.messagesBySession()[message.chatSessionId] ?? [];
 
-            const existing = current.find(
-                item => item.id === message.id
+        const existing = currentMessages.find(
+            item => item.id === message.id
+        );
+
+        let updatedMessages: ChatMessage[];
+
+        if (!existing) {
+
+            updatedMessages = [...currentMessages, message].sort(
+                (a, b) =>
+                    new Date(a.sentAtUtc).getTime() -
+                    new Date(b.sentAtUtc).getTime()
             );
 
-            if (!existing) {
-                return [...current, message].sort(
-                    (a, b) =>
-                        new Date(a.sentAtUtc).getTime() -
-                        new Date(b.sentAtUtc).getTime()
-                );
-            }
+        } else {
 
-            return current.map(item =>
+            updatedMessages = currentMessages.map(item =>
                 item.id === message.id
                     ? {
                         ...message,
@@ -605,7 +865,12 @@ export class AdminDashboard implements OnInit {
                     }
                     : item
             );
-        });
+        }
+
+        this.setSessionMessages(
+            message.chatSessionId,
+            updatedMessages
+        );
     }
 
     private getErrorMessage(error: unknown): string {

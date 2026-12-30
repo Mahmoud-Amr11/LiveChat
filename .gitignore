@@ -517,3 +517,5 @@ pnpm-debug.log*
 **/bin/
 **/obj/
  
+# Runtime chat uploads are user data and should stay out of source control.
+src/LiveChat.Api/App_Data/ChatAttachments/

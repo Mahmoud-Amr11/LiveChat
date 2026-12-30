@@ -1,4 +1,3 @@
-
 import { Injectable, inject } from '@angular/core';
 
 import {
@@ -30,30 +29,20 @@ export class ChatRealtimeService {
 
     private connection: HubConnection | null = null;
     private startPromise: Promise<void> | null = null;
-
     private readonly joinedSessions = new Set<string>();
+    private readonly joiningSessions = new Map<string, Promise<void>>();
 
     private readonly messageSubject = new Subject<ChatMessage>();
     private readonly sessionCreatedSubject = new Subject<ChatSession>();
     private readonly sessionUpdatedSubject = new Subject<ChatSession>();
     private readonly messagesSeenSubject = new Subject<MessagesSeenEvent>();
-
-    private readonly onlineUsersSubject =
-        new BehaviorSubject<OnlineUserPresence[]>([]);
+    private readonly onlineUsersSubject = new BehaviorSubject<OnlineUserPresence[]>([]);
 
     readonly messages$ = this.messageSubject.asObservable();
-
-    readonly sessionCreated$ =
-        this.sessionCreatedSubject.asObservable();
-
-    readonly sessionUpdated$ =
-        this.sessionUpdatedSubject.asObservable();
-
-    readonly messagesSeen$ =
-        this.messagesSeenSubject.asObservable();
-
-    readonly onlineUsers$ =
-        this.onlineUsersSubject.asObservable();
+    readonly sessionCreated$ = this.sessionCreatedSubject.asObservable();
+    readonly sessionUpdated$ = this.sessionUpdatedSubject.asObservable();
+    readonly messagesSeen$ = this.messagesSeenSubject.asObservable();
+    readonly onlineUsers$ = this.onlineUsersSubject.asObservable();
 
     async connect(): Promise<void> {
         if (!this.tokenStorage.hasToken()) {
@@ -79,62 +68,89 @@ export class ChatRealtimeService {
         }
 
         if (this.connection.state !== HubConnectionState.Disconnected) {
-            throw new Error(
-                `Cannot start SignalR while state is ${this.connection.state}.`
-            );
+            throw new Error(`Cannot start SignalR while state is ${this.connection.state}.`);
         }
 
-        this.startPromise = this.connection.start()
-            .finally(() => {
-                this.startPromise = null;
-            });
+        this.startPromise = this.connection.start().finally(() => {
+            this.startPromise = null;
+        });
 
         return this.startPromise;
     }
 
     async joinSession(sessionId: string): Promise<void> {
-        await this.connect();
+        const existingJoin = this.joiningSessions.get(sessionId);
 
-        if (
-            !this.connection ||
-            this.connection.state !== HubConnectionState.Connected
-        ) {
-            throw new Error('SignalR is not connected.');
+        if (existingJoin) {
+            return existingJoin;
         }
 
-        // Always confirm the join with the server.
-        // Do not rely only on the local joinedSessions Set.
-        await this.connection.invoke(
-            'JoinChatSession',
-            sessionId
-        );
+        if (this.joinedSessions.has(sessionId)) {
+            return;
+        }
 
-        this.joinedSessions.add(sessionId);
+        const joinPromise = (async () => {
+            await this.connect();
+
+            if (
+                !this.connection ||
+                this.connection.state !== HubConnectionState.Connected
+            ) {
+                throw new Error('SignalR is not connected.');
+            }
+
+            if (this.joinedSessions.has(sessionId)) {
+                return;
+            }
+
+            await this.connection.invoke('JoinChatSession', sessionId);
+            this.joinedSessions.add(sessionId);
+        })();
+
+        this.joiningSessions.set(sessionId, joinPromise);
+
+        try {
+            await joinPromise;
+        } finally {
+            if (this.joiningSessions.get(sessionId) === joinPromise) {
+                this.joiningSessions.delete(sessionId);
+            }
+        }
     }
 
     async leaveSession(sessionId: string): Promise<void> {
+        const pendingJoin = this.joiningSessions.get(sessionId);
+        if (pendingJoin) {
+            try {
+                await pendingJoin;
+            } catch {
+                this.joinedSessions.delete(sessionId);
+            }
+        }
+
         if (
             !this.connection ||
             this.connection.state !== HubConnectionState.Connected
         ) {
             this.joinedSessions.delete(sessionId);
+            this.joiningSessions.delete(sessionId);
             return;
         }
 
-        await this.connection.invoke(
-            'LeaveChatSession',
-            sessionId
-        );
+        if (!this.joinedSessions.has(sessionId)) {
+            this.joiningSessions.delete(sessionId);
+            return;
+        }
 
+        await this.connection.invoke('LeaveChatSession', sessionId);
         this.joinedSessions.delete(sessionId);
+        this.joiningSessions.delete(sessionId);
     }
 
     async sendTextMessage(
         sessionId: string,
         content: string
     ): Promise<void> {
-        // Make sure the server has registered this connection
-        // in the session before sending.
         await this.joinSession(sessionId);
 
         const connection = this.connection;
@@ -146,14 +162,9 @@ export class ChatRealtimeService {
             throw new Error('SignalR is not connected.');
         }
 
-        await connection.invoke(
-            'SendTextMessage',
-            sessionId,
-            content
-        );
+        await connection.invoke('SendTextMessage', sessionId, content);
     }
 
-    // Mark received messages as seen.
     async markMessagesSeen(
         sessionId: string,
         messageIds: string[]
@@ -168,7 +179,6 @@ export class ChatRealtimeService {
             };
         }
 
-        // Ensure this connection has joined the chat session.
         await this.joinSession(sessionId);
 
         const connection = this.connection;
@@ -189,6 +199,7 @@ export class ChatRealtimeService {
 
     async stop(): Promise<void> {
         this.joinedSessions.clear();
+        this.joiningSessions.clear();
 
         if (this.connection) {
             await this.connection.stop();
@@ -213,93 +224,53 @@ export class ChatRealtimeService {
             .withAutomaticReconnect()
             .build();
 
-        // Chat messages.
-        this.connection.on(
-            'ReceiveMessage',
-            (message: ChatMessage) => {
-                this.messageSubject.next(message);
-            }
-        );
+        this.connection.on('ReceiveMessage', (message: ChatMessage) => {
+            this.messageSubject.next(message);
+        });
 
-        // Messages seen notification.
-        this.connection.on(
-            'MessagesSeen',
-            (event: MessagesSeenEvent) => {
-                this.messagesSeenSubject.next(event);
-            }
-        );
+        this.connection.on('MessagesSeen', (event: MessagesSeenEvent) => {
+            this.messagesSeenSubject.next(event);
+        });
 
-        // New chat session.
-        this.connection.on(
-            'ChatSessionCreated',
-            (session: ChatSession) => {
-                this.sessionCreatedSubject.next(session);
-            }
-        );
+        this.connection.on('ChatSessionCreated', (session: ChatSession) => {
+            this.sessionCreatedSubject.next(session);
+        });
 
-        // Updated chat session.
-        this.connection.on(
-            'ChatSessionUpdated',
-            (session: ChatSession) => {
-                this.sessionUpdatedSubject.next(session);
-            }
-        );
+        this.connection.on('ChatSessionUpdated', (session: ChatSession) => {
+            this.sessionUpdatedSubject.next(session);
+        });
 
-        // Initial snapshot received by Admin.
-        this.connection.on(
-            'OnlineUsersSnapshot',
-            (users: OnlineUserPresence[]) => {
-                this.onlineUsersSubject.next(users ?? []);
-            }
-        );
+        this.connection.on('OnlineUsersSnapshot', (users: OnlineUserPresence[]) => {
+            this.onlineUsersSubject.next(users ?? []);
+        });
 
-        // A User became online.
-        this.connection.on(
-            'UserOnline',
-            (user: OnlineUserPresence) => {
-                this.addOnlineUser(user);
-            }
-        );
+        this.connection.on('UserOnline', (user: OnlineUserPresence) => {
+            this.addOnlineUser(user);
+        });
 
-        // A User became offline.
-        this.connection.on(
-            'UserOffline',
-            (userId: string) => {
-                this.removeOnlineUser(userId);
-            }
-        );
+        this.connection.on('UserOffline', (userId: string) => {
+            this.removeOnlineUser(userId);
+        });
 
         this.connection.onreconnected(async () => {
             if (!this.connection) {
                 return;
             }
 
-            // Restore chat groups after reconnect.
             for (const sessionId of this.joinedSessions) {
                 try {
-                    await this.connection.invoke(
-                        'JoinChatSession',
-                        sessionId
-                    );
+                    await this.connection.invoke('JoinChatSession', sessionId);
                 } catch (error) {
-                    console.error(
-                        `Failed to rejoin chat ${sessionId}:`,
-                        error
-                    );
+                    this.joinedSessions.delete(sessionId);
+                    console.error(`Failed to rejoin chat ${sessionId}:`, error);
                 }
             }
-
-            // The server automatically restores Admins group
-            // and sends a fresh OnlineUsersSnapshot on reconnect.
         });
     }
 
     private addOnlineUser(user: OnlineUserPresence): void {
         this.onlineUsersSubject.next(
-            this.upsertOnlineUser(
-                this.onlineUsersSubject.value,
-                user
-            )
+            this.upsertOnlineUser(this.onlineUsersSubject.value, user)
         );
     }
 
@@ -327,8 +298,7 @@ export class ChatRealtimeService {
     private removeOnlineUser(userId: string): void {
         this.onlineUsersSubject.next(
             this.onlineUsersSubject.value.filter(
-                user =>
-                    user.userId.toLowerCase() !== userId.toLowerCase()
+                user => user.userId.toLowerCase() !== userId.toLowerCase()
             )
         );
     }
