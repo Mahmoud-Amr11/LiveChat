@@ -1,6 +1,7 @@
 import {
     Component,
     DestroyRef,
+    OnDestroy,
     OnInit,
     computed,
     inject,
@@ -31,8 +32,7 @@ import { ChatAttachmentApiService } from '../../../chat/data-access/chat-attachm
 import {
     AttachmentUploadType,
     ChatAttachment,
-    ChatSettings,
-    UpdateChatSettingsRequest
+    ChatSettings
 } from '../../../chat/models/chat.models';
 @Component({
     selector: 'app-admin-dashboard',
@@ -41,7 +41,7 @@ import {
     templateUrl: './admin-dashboard.html',
     styleUrl: './admin-dashboard.scss'
 })
-export class AdminDashboard implements OnInit {
+export class AdminDashboard implements OnInit, OnDestroy {
     readonly AttachmentUploadType = AttachmentUploadType;
 private readonly chatApi = inject(ChatApiService);
     private readonly attachmentApi = inject(ChatAttachmentApiService);
@@ -61,6 +61,9 @@ private readonly chatApi = inject(ChatApiService);
     readonly selectedSession = signal<ChatSession | null>(null);
 
     readonly messages = signal<ChatMessage[]>([]);
+    readonly visibleMessages = computed(() =>
+        this.messages().filter(message => message.senderType !== 'System' && message.messageType !== 'System')
+    );
     readonly messagesBySession = signal<Record<string, ChatMessage[]>>({});
     readonly unreadCounts = signal<Record<string, number>>({});
     readonly draftsBySession = signal<Record<string, string>>({});
@@ -87,9 +90,18 @@ readonly settingsSaving = signal(false);
 readonly settingsError = signal<string | null>(null);
 readonly settingsSuccess = signal<string | null>(null);
     readonly uploading = signal(false);
-    readonly maxMessageLength = computed(() => this.chatSettings()?.maxUserMessageLength ?? 4000);
     readonly attachmentUrls = signal<Record<string, string>>({});
     readonly attachmentErrors = signal<Record<string, string>>({});
+    private readonly attachmentRequests = new Set<string>();
+    readonly recordingSessionId = signal<string | null>(null);
+    readonly recordingSeconds = signal(0);
+    private mediaRecorder: MediaRecorder | null = null;
+    private mediaStream: MediaStream | null = null;
+    private voiceChunks: Blob[] = [];
+    private recordingStartedAt = 0;
+    private recordingTimer: ReturnType<typeof setInterval> | null = null;
+    private cancelCurrentRecording = false;
+    private destroyed = false;
     readonly waitingSessions = computed(() =>
         this.sessions().filter(
             session => session.status === 'WaitingForAdmin'
@@ -149,6 +161,9 @@ readonly settingsSuccess = signal<string | null>(null);
                     session.status === 'Closed' ||
                     session.status === 'Expired'
                 ) {
+                    if (this.recordingSessionId() === session.id) {
+                        this.cancelVoiceRecording();
+                    }
                     this.messageText.set('');
 
                     this.draftsBySession.update(current => ({
@@ -204,6 +219,15 @@ readonly settingsSuccess = signal<string | null>(null);
             .subscribe(event => {
                 this.applyMessagesSeen(event);
             });
+    }
+
+    ngOnDestroy(): void {
+        this.destroyed = true;
+        this.cancelVoiceRecording();
+        for (const url of Object.values(this.attachmentUrls())) {
+            URL.revokeObjectURL(url);
+        }
+        void this.realtime.stop();
     }
 
     private loadSettings(): void {
@@ -270,12 +294,17 @@ readonly settingsSuccess = signal<string | null>(null);
             this.errorMessage.set('This file type is not supported.');
             return;
         }
+        await this.uploadAttachment(file, type);
+    }
+
+    private async uploadAttachment(file: File, type: AttachmentUploadType, durationSeconds?: number): Promise<void> {
+        const session = this.selectedSession();
+        if (!session || session.status !== 'Active' || session.assignedAdminId !== this.adminId || this.uploading()) return;
         this.uploading.set(true);
         this.errorMessage.set(null);
         try {
-            const message = await firstValueFrom(this.attachmentApi.upload(session.id, file, type));
+            const message = await firstValueFrom(this.attachmentApi.upload(session.id, file, type, durationSeconds));
             this.appendMessage(message);
-            this.loadAttachmentUrls([message]);
         } catch (error) {
             this.errorMessage.set(this.getErrorMessage(error));
         } finally {
@@ -283,12 +312,133 @@ readonly settingsSuccess = signal<string | null>(null);
         }
     }
 
+    async startVoiceRecording(): Promise<void> {
+        const session = this.selectedSession();
+        if (!session || session.status !== 'Active' || session.assignedAdminId !== this.adminId || this.recordingSessionId()) return;
+        if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+            this.errorMessage.set('Voice recording is not supported by this browser.');
+            return;
+        }
+        this.errorMessage.set(null);
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            if (this.destroyed) {
+                stream.getTracks().forEach(track => track.stop());
+                return;
+            }
+            const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/ogg', 'audio/mp4'];
+            const mime = candidates.find(type => MediaRecorder.isTypeSupported(type));
+            const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+            const contentType = (recorder.mimeType || mime || 'audio/webm').split(';')[0].toLowerCase();
+            const extension = this.getVoiceExtension(contentType);
+            if (!extension) {
+                stream.getTracks().forEach(track => track.stop());
+                throw new Error('This browser produced an unsupported audio format.');
+            }
+            this.mediaRecorder = recorder;
+            this.mediaStream = stream;
+            this.voiceChunks = [];
+            this.cancelCurrentRecording = false;
+            this.recordingStartedAt = Date.now();
+            this.recordingSeconds.set(0);
+            this.recordingSessionId.set(session.id);
+            recorder.ondataavailable = event => {
+                if (event.data.size > 0) this.voiceChunks.push(event.data);
+            };
+            recorder.onerror = () => {
+                this.errorMessage.set('An error occurred while recording audio.');
+                this.cancelVoiceRecording();
+            };
+            recorder.onstop = () => {
+                const cancelled = this.cancelCurrentRecording;
+                const duration = Math.max(1, Math.round((Date.now() - this.recordingStartedAt) / 1000));
+                const blob = new Blob(this.voiceChunks, { type: contentType });
+                this.stopMediaStream();
+                this.clearRecordingTimer();
+                this.mediaRecorder = null;
+                this.recordingSessionId.set(null);
+                this.recordingSeconds.set(0);
+                this.voiceChunks = [];
+                if (cancelled || !blob.size) return;
+                if (blob.size > 10 * 1024 * 1024) {
+                    this.errorMessage.set('The voice recording exceeded the 10 MB limit.');
+                    return;
+                }
+                const file = new File([blob], `voice-message-${Date.now()}.${extension}`, { type: contentType });
+                void this.uploadAttachmentForSession(session.id, file, duration);
+            };
+            recorder.start();
+            this.recordingTimer = setInterval(() => {
+                this.recordingSeconds.set(Math.floor((Date.now() - this.recordingStartedAt) / 1000));
+            }, 500);
+        } catch (error) {
+            this.recordingSessionId.set(null);
+            this.stopMediaStream();
+            this.errorMessage.set(this.getErrorMessage(error));
+        }
+    }
+
+    private async uploadAttachmentForSession(sessionId: string, file: File, durationSeconds: number): Promise<void> {
+        if (this.uploading()) return;
+        this.uploading.set(true);
+        this.errorMessage.set(null);
+        try {
+            const message = await firstValueFrom(this.attachmentApi.upload(sessionId, file, AttachmentUploadType.Voice, durationSeconds));
+            this.appendMessage(message);
+        } catch (error) {
+            this.errorMessage.set(this.getErrorMessage(error));
+        } finally {
+            this.uploading.set(false);
+        }
+    }
+
+    stopVoiceRecording(): void {
+        if (this.mediaRecorder && this.mediaRecorder.state !== 'inactive') this.mediaRecorder.stop();
+    }
+
+    cancelVoiceRecording(): void {
+        this.cancelCurrentRecording = true;
+        if (this.mediaRecorder && this.mediaRecorder.state !== 'inactive') {
+            this.mediaRecorder.stop();
+            return;
+        }
+        this.stopMediaStream();
+        this.clearRecordingTimer();
+        this.mediaRecorder = null;
+        this.recordingSessionId.set(null);
+        this.recordingSeconds.set(0);
+        this.voiceChunks = [];
+    }
+
+    isRecording(): boolean { return this.recordingSessionId() !== null; }
+    formatRecordingTime(): string { return this.formatDuration(this.recordingSeconds()); }
+
+    private getVoiceExtension(contentType: string): string | null {
+        const extensions: Record<string, string> = { 'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a' };
+        return extensions[contentType] ?? null;
+    }
+
+    private stopMediaStream(): void {
+        this.mediaStream?.getTracks().forEach(track => track.stop());
+        this.mediaStream = null;
+    }
+
+    private clearRecordingTimer(): void {
+        if (this.recordingTimer) clearInterval(this.recordingTimer);
+        this.recordingTimer = null;
+    }
+
     private loadAttachmentUrls(messages: ChatMessage[]): void {
         for (const attachment of messages.flatMap(message => message.attachments ?? [])) {
-            if (this.attachmentUrls()[attachment.id]) continue;
+            if (this.attachmentUrls()[attachment.id] || this.attachmentRequests.has(attachment.id)) continue;
+            this.attachmentRequests.add(attachment.id);
             this.attachmentApi.download(attachment.id).subscribe({
                 next: blob => this.attachmentUrls.update(urls => ({ ...urls, [attachment.id]: URL.createObjectURL(blob) })),
-                error: () => this.attachmentErrors.update(errors => ({ ...errors, [attachment.id]: 'Could not load this attachment.' }))
+                error: () => {
+                    this.attachmentRequests.delete(attachment.id);
+                    this.attachmentErrors.update(errors => ({ ...errors, [attachment.id]: 'Could not load this attachment.' }));
+                },
+                complete: () => this.attachmentRequests.delete(attachment.id)
             });
         }
     }
@@ -735,8 +885,8 @@ readonly settingsSuccess = signal<string | null>(null);
             return;
         }
 
-        if (content.length > this.maxMessageLength()) {
-            this.errorMessage.set(`Message cannot exceed ${this.maxMessageLength()} characters.`);
+        if (content.length > 4000) {
+            this.errorMessage.set('Message cannot exceed 4000 characters.');
             return;
         }
 
@@ -871,6 +1021,7 @@ readonly settingsSuccess = signal<string | null>(null);
             message.chatSessionId,
             updatedMessages
         );
+        this.loadAttachmentUrls([message]);
     }
 
     private getErrorMessage(error: unknown): string {
