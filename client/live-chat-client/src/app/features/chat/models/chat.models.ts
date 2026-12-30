@@ -1,4 +1,3 @@
-
 export interface ChatSession {
     id: string;
     userId: string;
@@ -21,6 +20,22 @@ export interface ChatSession {
     lastUserMessageAtUtc: string | null;
 }
 
+export interface ChatAttachment {
+    id: string;
+    attachmentType: 'Image' | 'Document' | 'Voice';
+    originalFileName: string;
+    contentType: string;
+    sizeInBytes: number;
+    uploadedAtUtc: string;
+    durationSeconds: number | null;
+}
+
+export enum AttachmentUploadType {
+    Image = 1,
+    Document = 2,
+    Voice = 3
+}
+
 export interface ChatMessage {
     id: string;
     chatSessionId: string;
@@ -34,6 +49,8 @@ export interface ChatMessage {
     sentAtUtc: string;
     seenAtUtc: string | null;
     deliveryStatus: string;
+
+    attachments: ChatAttachment[];
 }
 
 export interface ChatSettings {
@@ -41,6 +58,7 @@ export interface ChatSettings {
     maxUserChatDurationMinutes: number;
     updatedAtUtc: string;
 }
+
 export interface OnlineUserPresence {
     userId: string;
     displayName: string;
