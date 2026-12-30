@@ -465,13 +465,7 @@
 
                     @for (message of messages(); track message.id) {
 
-                    @if (message.senderType === 'System') {
-
-                    <div class="system-message">
-                        {{ message.content }}
-                    </div>
-
-                    } @else {
+                    @if (message.senderType !== 'System' && message.messageType !== 'System') {
 
                     <div class="message-row" [class.message-row-own]="isMyMessage(message)">
 
