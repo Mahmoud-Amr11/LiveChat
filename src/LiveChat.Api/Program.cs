@@ -1,5 +1,6 @@
 using LiveChat.Api.Hubs;
 using LiveChat.Api.Presence;
+using LiveChat.Api.Workers;
 using LiveChat.Infrastructure;
 using Microsoft.OpenApi;
 
@@ -44,6 +45,7 @@ namespace LiveChat.Api
             });
 
             builder.Services.AddInfrastructure(builder.Configuration);
+            builder.Services.AddHostedService<ChatSessionLifecycleWorker>();
 
             builder.Services.AddCors(options =>
             {

@@ -1,4 +1,5 @@
-﻿using LiveChat.Application.ChatMessages.DTOs;
+﻿
+using LiveChat.Application.ChatMessages.DTOs;
 using LiveChat.Application.ChatMessages.Interfaces;
 using LiveChat.Domain.Entities;
 using LiveChat.Domain.Enums;
@@ -16,6 +17,8 @@ namespace LiveChat.Infrastructure.Services
             _dbContext = dbContext;
         }
 
+
+
         public async Task<ChatMessageResponse> SendTextMessageAsync(
             Guid chatSessionId,
             Guid senderId,
@@ -23,14 +26,7 @@ namespace LiveChat.Infrastructure.Services
             string content,
             CancellationToken cancellationToken = default)
         {
-
-            if (senderType != SenderType.User &&
-                senderType != SenderType.Admin)
-            {
-                throw new ArgumentException(
-                    "Invalid sender type.");
-            }
-
+            ValidateSenderType(senderType);
 
             if (string.IsNullOrWhiteSpace(content))
             {
@@ -47,7 +43,12 @@ namespace LiveChat.Infrastructure.Services
             }
 
 
+            await using var transaction =
+                await _dbContext.Database.BeginTransactionAsync(
+                    cancellationToken);
+
             var session = await _dbContext.ChatSessions
+                .AsNoTracking()
                 .FirstOrDefaultAsync(
                     x => x.Id == chatSessionId,
                     cancellationToken);
@@ -58,40 +59,10 @@ namespace LiveChat.Infrastructure.Services
                     "Chat session was not found.");
             }
 
-
-            if (senderType == SenderType.User &&
-                session.UserId != senderId)
-            {
-                throw new UnauthorizedAccessException(
-                    "You cannot send messages in another user's session.");
-            }
-
-            if (senderType == SenderType.Admin &&
-                session.AssignedAdminId != senderId)
-            {
-                throw new UnauthorizedAccessException(
-                    "You are not assigned to this chat session.");
-            }
-
-            var now = DateTime.UtcNow;
-
-
-            if (session.ExpiresAt <= now &&
-                (session.Status == ChatStatus.WaitingForAdmin ||
-                 session.Status == ChatStatus.Active))
-            {
-                session.Status = ChatStatus.Expired;
-                session.CloseReason =
-                    ChatCloseReason.MaxDurationReached;
-                session.ClosedAt = now;
-                session.LastActivityAt = now;
-
-                await _dbContext.SaveChangesAsync(
-                    cancellationToken);
-
-                throw new InvalidOperationException(
-                    "Chat session has expired.");
-            }
+            ValidateSessionOwnership(
+                session,
+                senderId,
+                senderType);
 
             if (session.Status != ChatStatus.WaitingForAdmin &&
                 session.Status != ChatStatus.Active)
@@ -105,6 +76,23 @@ namespace LiveChat.Infrastructure.Services
             {
                 throw new InvalidOperationException(
                     "The Admin must assign the chat session first.");
+            }
+
+            var now = DateTime.UtcNow;
+
+
+            if (session.ExpiresAt <= now)
+            {
+                await ExpireSessionAsync(
+                    chatSessionId,
+                    now,
+                    cancellationToken);
+
+                await transaction.CommitAsync(
+                    cancellationToken);
+
+                throw new InvalidOperationException(
+                    "Chat session has expired.");
             }
 
             if (senderType == SenderType.User)
@@ -130,18 +118,76 @@ namespace LiveChat.Infrastructure.Services
             }
 
 
+
+            int affectedRows;
+
+            if (senderType == SenderType.User)
+            {
+                affectedRows = await _dbContext.ChatSessions
+                    .Where(x =>
+                        x.Id == chatSessionId &&
+                        x.UserId == senderId &&
+                        x.ExpiresAt > now &&
+                        (
+                            x.Status == ChatStatus.WaitingForAdmin ||
+                            x.Status == ChatStatus.Active
+                        ))
+                    .ExecuteUpdateAsync(
+                        setters => setters
+                            .SetProperty(
+                                x => x.LastActivityAt,
+                                now)
+                            .SetProperty(
+                                x => x.LastUserMessageAt,
+                                (DateTime?)now),
+                        cancellationToken);
+            }
+            else
+            {
+                affectedRows = await _dbContext.ChatSessions
+                    .Where(x =>
+                        x.Id == chatSessionId &&
+                        x.AssignedAdminId == senderId &&
+                        x.Status == ChatStatus.Active &&
+                        x.ExpiresAt > now)
+                    .ExecuteUpdateAsync(
+                        setters => setters
+                            .SetProperty(
+                                x => x.LastActivityAt,
+                                now)
+                            .SetProperty(
+                                x => x.LastAdminMessageAt,
+                                (DateTime?)now),
+                        cancellationToken);
+            }
+
+            if (affectedRows == 0)
+            {
+                await ThrowSendFailureAsync(
+                    chatSessionId,
+                    senderId,
+                    senderType,
+                    cancellationToken);
+
+
+                throw new InvalidOperationException(
+                    "The chat session could not be updated.");
+            }
+
+
             var message = new ChatMessage
             {
                 Id = Guid.NewGuid(),
-                ChatSessionId = session.Id,
 
+                ChatSessionId = chatSessionId,
 
                 SenderUserId = senderId,
-
                 SenderType = senderType,
+
                 MessageType = MessageType.Text,
 
                 Content = content,
+
                 SentAt = now,
                 SeenAt = null
             };
@@ -150,24 +196,15 @@ namespace LiveChat.Infrastructure.Services
                 message,
                 cancellationToken);
 
-
-            session.LastActivityAt = now;
-
-            if (senderType == SenderType.User)
-            {
-                session.LastUserMessageAt = now;
-            }
-            else
-            {
-                session.LastAdminMessageAt = now;
-            }
-
-
             await _dbContext.SaveChangesAsync(
+                cancellationToken);
+
+            await transaction.CommitAsync(
                 cancellationToken);
 
             return MapToResponse(message);
         }
+
 
         public async Task<IReadOnlyCollection<ChatMessageResponse>>
             GetMessagesAsync(
@@ -178,6 +215,7 @@ namespace LiveChat.Infrastructure.Services
                 int pageSize,
                 CancellationToken cancellationToken = default)
         {
+            ValidateSenderType(requesterType);
 
             if (page < 1)
             {
@@ -197,7 +235,6 @@ namespace LiveChat.Infrastructure.Services
                     "Requested page is too large.");
             }
 
-
             var session = await _dbContext.ChatSessions
                 .AsNoTracking()
                 .FirstOrDefaultAsync(
@@ -210,19 +247,10 @@ namespace LiveChat.Infrastructure.Services
                     "Chat session was not found.");
             }
 
-
-            var canAccess =
-                requesterType == SenderType.User
-                    ? session.UserId == requesterId
-                    : requesterType == SenderType.Admin &&
-                      session.AssignedAdminId == requesterId;
-
-            if (!canAccess)
-            {
-                throw new UnauthorizedAccessException(
-                    "You cannot access this chat session.");
-            }
-
+            ValidateSessionOwnership(
+                session,
+                requesterId,
+                requesterType);
 
             var messages = await _dbContext.ChatMessages
                 .AsNoTracking()
@@ -240,6 +268,7 @@ namespace LiveChat.Infrastructure.Services
                 .ToArray();
         }
 
+
         public async Task<MessagesSeenResponse> MarkMessagesSeenAsync(
             Guid chatSessionId,
             Guid requesterId,
@@ -247,16 +276,12 @@ namespace LiveChat.Infrastructure.Services
             IReadOnlyCollection<Guid> messageIds,
             CancellationToken cancellationToken = default)
         {
-            if (requesterType != SenderType.User &&
-                requesterType != SenderType.Admin)
-            {
-                throw new UnauthorizedAccessException(
-                    "Invalid requester type.");
-            }
+            ValidateSenderType(requesterType);
 
             if (messageIds is null)
             {
-                throw new ArgumentNullException(nameof(messageIds));
+                throw new ArgumentNullException(
+                    nameof(messageIds));
             }
 
             var ids = messageIds
@@ -290,19 +315,12 @@ namespace LiveChat.Infrastructure.Services
                     "Chat session was not found.");
             }
 
-            var canAccess =
-                requesterType == SenderType.User
-                    ? session.UserId == requesterId
-                    : session.AssignedAdminId == requesterId;
+            ValidateSessionOwnership(
+                session,
+                requesterId,
+                requesterType);
 
-            if (!canAccess)
-            {
-                throw new UnauthorizedAccessException(
-                    "You cannot access this chat session.");
-            }
 
-            // Only mark messages received from the other participant.
-            // System messages are excluded.
             var unseenMessages = await _dbContext.ChatMessages
                 .Where(message =>
                     message.ChatSessionId == chatSessionId &&
@@ -327,7 +345,8 @@ namespace LiveChat.Infrastructure.Services
                 message.SeenAt = seenAtUtc;
             }
 
-            await _dbContext.SaveChangesAsync(cancellationToken);
+            await _dbContext.SaveChangesAsync(
+                cancellationToken);
 
             var updatedMessageIds = unseenMessages
                 .Select(message => message.Id)
@@ -339,18 +358,143 @@ namespace LiveChat.Infrastructure.Services
                 seenAtUtc);
         }
 
+
+        private async Task ExpireSessionAsync(
+            Guid chatSessionId,
+            DateTime now,
+            CancellationToken cancellationToken)
+        {
+            await _dbContext.ChatSessions
+                .Where(session =>
+                    session.Id == chatSessionId &&
+                    (
+                        session.Status == ChatStatus.WaitingForAdmin ||
+                        session.Status == ChatStatus.Active
+                    ) &&
+                    session.ExpiresAt <= now)
+                .ExecuteUpdateAsync(
+                    setters => setters
+                        .SetProperty(
+                            session => session.Status,
+                            ChatStatus.Expired)
+                        .SetProperty(
+                            session => session.CloseReason,
+                            (ChatCloseReason?)
+                                ChatCloseReason.MaxDurationReached)
+                        .SetProperty(
+                            session => session.ClosedAt,
+                            (DateTime?)now)
+                        .SetProperty(
+                            session => session.LastActivityAt,
+                            now),
+                    cancellationToken);
+        }
+
+
+        private async Task ThrowSendFailureAsync(
+            Guid chatSessionId,
+            Guid senderId,
+            SenderType senderType,
+            CancellationToken cancellationToken)
+        {
+            var latestSession = await _dbContext.ChatSessions
+                .AsNoTracking()
+                .FirstOrDefaultAsync(
+                    x => x.Id == chatSessionId,
+                    cancellationToken);
+
+            if (latestSession is null)
+            {
+                throw new KeyNotFoundException(
+                    "Chat session was not found.");
+            }
+
+            ValidateSessionOwnership(
+                latestSession,
+                senderId,
+                senderType);
+
+            if (latestSession.Status != ChatStatus.WaitingForAdmin &&
+                latestSession.Status != ChatStatus.Active)
+            {
+                throw new InvalidOperationException(
+                    "Cannot send messages in a closed session.");
+            }
+
+            if (senderType == SenderType.Admin &&
+                latestSession.Status != ChatStatus.Active)
+            {
+                throw new InvalidOperationException(
+                    "The Admin must assign the chat session first.");
+            }
+
+            var now = DateTime.UtcNow;
+
+            if (latestSession.ExpiresAt <= now)
+            {
+                await ExpireSessionAsync(
+                    chatSessionId,
+                    now,
+                    cancellationToken);
+
+                throw new InvalidOperationException(
+                    "Chat session has expired.");
+            }
+
+            throw new InvalidOperationException(
+                "The chat session changed while sending the message. Please try again.");
+        }
+
+
+        private static void ValidateSenderType(SenderType senderType)
+        {
+            if (senderType != SenderType.User &&
+                senderType != SenderType.Admin)
+            {
+                throw new UnauthorizedAccessException(
+                    "Invalid sender type.");
+            }
+        }
+
+        private static void ValidateSessionOwnership(
+            ChatSession session,
+            Guid senderId,
+            SenderType senderType)
+        {
+            if (senderType == SenderType.User &&
+                session.UserId != senderId)
+            {
+                throw new UnauthorizedAccessException(
+                    "You cannot access another user's chat session.");
+            }
+
+            if (senderType == SenderType.Admin &&
+                session.AssignedAdminId != senderId)
+            {
+                throw new UnauthorizedAccessException(
+                    "You are not assigned to this chat session.");
+            }
+        }
+
         private static ChatMessageResponse MapToResponse(
-     ChatMessage message)
+            ChatMessage message)
         {
             return new ChatMessageResponse
             {
                 Id = message.Id,
+
                 ChatSessionId = message.ChatSessionId,
+
                 SenderUserId = message.SenderUserId,
+
                 SenderType = message.SenderType.ToString(),
+
                 MessageType = message.MessageType.ToString(),
+
                 Content = message.Content ?? string.Empty,
+
                 SentAtUtc = message.SentAt,
+
                 SeenAtUtc = message.SeenAt
             };
         }
