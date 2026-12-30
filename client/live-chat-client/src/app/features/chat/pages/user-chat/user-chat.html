@@ -1,6 +1,5 @@
 <main class="chat-page">
 
-    <!-- Header -->
     <header class="chat-topbar">
 
         <div>
@@ -18,7 +17,6 @@
 
     <section class="chat-content">
 
-        <!-- Loading -->
         @if (loading()) {
 
         <div class="state-card">
@@ -28,7 +26,6 @@
 
         } @else if (!session()) {
 
-        <!-- No Existing Session -->
         <div class="start-card">
 
             <div class="chat-icon">
@@ -62,10 +59,8 @@
 
         } @else {
 
-        <!-- Chat Card -->
         <section class="chat-card">
 
-            <!-- Chat Header -->
             <header class="chat-header">
 
                 <div class="support-avatar">
@@ -82,6 +77,18 @@
 
                         <span class="status-dot waiting-dot"></span>
                         <span>Waiting for an Admin</span>
+
+                        } @else if (isClosed()) {
+
+                        <span class="status-dot closed-dot"></span>
+
+                        <span>
+                            {{
+                            session()?.status === 'Expired'
+                            ? 'Chat duration has expired'
+                            : 'This conversation is closed'
+                            }}
+                        </span>
 
                         } @else {
 
@@ -101,7 +108,7 @@
                 </div>
 
                 <span class="session-status" [class.waiting-status]="isWaitingForAdmin()"
-                    [class.active-status]="isActive()">
+                    [class.active-status]="isActive()" [class.closed-status]="isClosed()">
 
                     {{ session()?.status }}
 
@@ -109,7 +116,6 @@
 
             </header>
 
-            <!-- Waiting Notice -->
             @if (isWaitingForAdmin()) {
 
             <div class="waiting-notice">
@@ -119,7 +125,19 @@
 
             }
 
-            <!-- Messages -->
+            @if (isClosed()) {
+
+            <div class="closed-notice">
+                @if (session()?.status === 'Expired') {
+                This conversation has expired. You can view previous messages, but you cannot send new messages.
+                } @else {
+                This conversation has been closed by the support team. You can view previous messages, but you cannot
+                send new messages.
+                }
+            </div>
+
+            }
+
             <div class="messages-area">
 
                 @for (message of messages(); track message.id) {
@@ -156,13 +174,10 @@
 
                             {{ formatTime(message.sentAtUtc) }}
 
-                            <!-- Delivery Status -->
                             @if (isMyMessage(message)) {
-
                             <span class="message-delivery-status">
                                 · {{ message.deliveryStatus }}
                             </span>
-
                             }
 
                         </div>
@@ -191,7 +206,6 @@
 
             </div>
 
-            <!-- Errors -->
             @if (errorMessage()) {
 
             <div class="inline-error">
@@ -200,12 +214,12 @@
 
             }
 
-            <!-- Composer -->
             <div class="composer-area">
 
                 <textarea rows="2" [value]="messageText()" (input)="onMessageInput($event)"
-                    (keydown)="onMessageKeydown($event)" [attr.maxlength]="maxMessageLength()" [disabled]="sending()"
-                    placeholder="Type your message...">
+                    (keydown)="onMessageKeydown($event)" [attr.maxlength]="maxMessageLength()"
+                    [disabled]="sending() || isClosed()"
+                    [placeholder]="isClosed() ? 'This conversation is closed.' : 'Type your message...'">
                     </textarea>
 
                 <div class="composer-footer">
@@ -218,7 +232,7 @@
                     </span>
 
                     <button type="button" class="send-button" (click)="sendMessage()"
-                        [disabled]="sending() || !messageText().trim()">
+                        [disabled]="sending() || isClosed() || !messageText().trim()">
 
                         {{ sending() ? 'Sending...' : 'Send' }}
 
@@ -230,7 +244,6 @@
 
             </div>
 
-            <!-- Session Info -->
             <footer class="chat-footer">
 
                 <span>

@@ -1,4 +1,3 @@
-
 import {
     Component,
     DestroyRef,
@@ -55,11 +54,11 @@ export class AdminDashboard implements OnInit {
     readonly loading = signal(false);
     readonly openingChatId = signal<string | null>(null);
     readonly sending = signal(false);
+    readonly closingSessionId = signal<string | null>(null);
 
     readonly errorMessage = signal<string | null>(null);
     readonly successMessage = signal<string | null>(null);
 
-    // Prevent duplicate Seen requests.
     private readonly pendingSeenMessageIds = new Set<string>();
 
     readonly waitingSessions = computed(() =>
@@ -88,7 +87,6 @@ export class AdminDashboard implements OnInit {
 
     ngOnInit(): void {
 
-        // Ensure Admin is connected to SignalR.
         void this.realtime.connect().catch(error => {
             console.error('SignalR connection failed:', error);
 
@@ -99,14 +97,12 @@ export class AdminDashboard implements OnInit {
 
         this.loadSessions();
 
-        // Keep the online users list synchronized.
         this.realtime.onlineUsers$
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe(users => {
                 this.onlineUsers.set(users);
             });
 
-        // A User opened a new chat.
         this.realtime.sessionCreated$
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe(session => {
@@ -126,7 +122,6 @@ export class AdminDashboard implements OnInit {
                 });
             });
 
-        // A chat was assigned or its status changed.
         this.realtime.sessionUpdated$
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe(session => {
@@ -153,7 +148,6 @@ export class AdminDashboard implements OnInit {
                 }
             });
 
-        // Receive messages for the selected chat.
         this.realtime.messages$
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe(message => {
@@ -166,14 +160,11 @@ export class AdminDashboard implements OnInit {
 
                 this.appendMessage(message);
 
-                // User messages are incoming messages for the Admin.
-                // Mark them as seen immediately while the chat is open.
                 if (message.senderType === 'User') {
                     void this.markIncomingMessagesAsSeen([message]);
                 }
             });
 
-        // Receive Seen notifications from SignalR.
         this.realtime.messagesSeen$
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe(event => {
@@ -264,16 +255,12 @@ export class AdminDashboard implements OnInit {
 
             this.selectedSession.set(currentSession);
 
-            // Join the chat group first.
             await this.realtime.joinSession(currentSession.id);
 
-            // Load previous messages.
             const history = await firstValueFrom(
                 this.api.getMessages(currentSession.id)
             );
 
-            // Merge history with messages received while loading.
-            // Preserve Seen state if either copy already has it.
             const byId = new Map<string, ChatMessage>();
 
             for (const message of history) {
@@ -311,7 +298,6 @@ export class AdminDashboard implements OnInit {
 
             this.messages.set(sortedMessages);
 
-            // Mark previously received User messages as seen.
             await this.markIncomingMessagesAsSeen(sortedMessages);
 
         } catch (error) {
@@ -328,7 +314,68 @@ export class AdminDashboard implements OnInit {
         }
     }
 
-    // Mark incoming User messages as seen.
+    async closeChat(session: ChatSession): Promise<void> {
+
+        if (!this.canCloseSession(session) || this.closingSessionId()) {
+            return;
+        }
+
+        this.closingSessionId.set(session.id);
+        this.errorMessage.set(null);
+        this.successMessage.set(null);
+
+        try {
+
+            const closedSession = await firstValueFrom(
+                this.api.closeSession(session.id)
+            );
+
+            this.sessions.update(current => {
+                const exists = current.some(
+                    item => item.id === closedSession.id
+                );
+
+                if (!exists) {
+                    return [...current, closedSession];
+                }
+
+                return current.map(item =>
+                    item.id === closedSession.id
+                        ? closedSession
+                        : item
+                );
+            });
+
+            if (this.selectedSession()?.id === closedSession.id) {
+                this.selectedSession.set(closedSession);
+                this.messageText.set('');
+            }
+
+            this.successMessage.set(
+                closedSession.status === 'Expired'
+                    ? `The conversation with ${closedSession.userDisplayName} has expired.`
+                    : `The conversation with ${closedSession.userDisplayName} has been closed.`
+            );
+
+        } catch (error) {
+
+            console.error('Failed to close conversation:', error);
+
+            this.errorMessage.set(
+                this.getErrorMessage(error)
+            );
+
+        } finally {
+
+            this.closingSessionId.set(null);
+        }
+    }
+
+    canCloseSession(session: ChatSession): boolean {
+        return session.status === 'Active' &&
+            session.assignedAdminId === this.adminId;
+    }
+
     private async markIncomingMessagesAsSeen(
         messages: ChatMessage[]
     ): Promise<void> {
@@ -352,7 +399,6 @@ export class AdminDashboard implements OnInit {
             return;
         }
 
-        // Register pending messages before invoking SignalR.
         ids.forEach(id => this.pendingSeenMessageIds.add(id));
 
         try {
@@ -375,7 +421,6 @@ export class AdminDashboard implements OnInit {
         }
     }
 
-    // Apply Seen updates to the local message list.
     private applyMessagesSeen(event: MessagesSeenEvent): void {
 
         if (
@@ -403,7 +448,6 @@ export class AdminDashboard implements OnInit {
         );
     }
 
-    // Find an open conversation belonging to an online User.
     getSessionForUser(userId: string): ChatSession | undefined {
         return this.sessions().find(
             session =>
@@ -448,7 +492,12 @@ export class AdminDashboard implements OnInit {
         const session = this.selectedSession();
         const content = this.messageText().trim();
 
-        if (!session || !content || this.sending()) {
+        if (
+            !session ||
+            session.status !== 'Active' ||
+            !content ||
+            this.sending()
+        ) {
             return;
         }
 
@@ -528,7 +577,6 @@ export class AdminDashboard implements OnInit {
         );
     }
 
-    // Add live messages without duplicates.
     private appendMessage(message: ChatMessage): void {
 
         this.messages.update(current => {

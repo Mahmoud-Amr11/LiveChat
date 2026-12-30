@@ -1,4 +1,3 @@
-
 import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable } from 'rxjs';
@@ -9,6 +8,7 @@ import {
     ChatSession,
     ChatMessage
 } from '../../chat/models/chat.models';
+
 @Injectable({
     providedIn: 'root'
 })
@@ -24,6 +24,13 @@ export class ChatSessionApiService {
     assignToMe(sessionId: string): Observable<ChatSession> {
         return this.http.put<ChatSession>(
             `${this.baseUrl}/${sessionId}/assign`,
+            {}
+        );
+    }
+
+    closeSession(sessionId: string): Observable<ChatSession> {
+        return this.http.put<ChatSession>(
+            `${this.baseUrl}/${sessionId}/close`,
             {}
         );
     }

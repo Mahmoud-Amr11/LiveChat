@@ -1,4 +1,3 @@
-
 import {
     Component,
     DestroyRef,
@@ -58,7 +57,6 @@ export class UserChat implements OnInit, OnDestroy {
 
     readonly errorMessage = signal<string | null>(null);
 
-    // Prevent sending duplicate Seen requests.
     private readonly pendingSeenMessageIds = new Set<string>();
 
     readonly maxMessageLength = computed(
@@ -77,9 +75,14 @@ export class UserChat implements OnInit, OnDestroy {
         () => this.session()?.status === 'Active'
     );
 
+    readonly isClosed = computed(() => {
+        const status = this.session()?.status;
+
+        return status === 'Closed' || status === 'Expired';
+    });
+
     ngOnInit(): void {
 
-        // Receive new chat messages.
         this.realtime.messages$
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe(message => {
@@ -92,14 +95,14 @@ export class UserChat implements OnInit, OnDestroy {
 
                 this.appendMessage(message);
 
-                // Admin messages are incoming messages for the User.
-                // Mark them as seen immediately while the chat is open.
-                if (message.senderType === 'Admin') {
+                if (
+                    message.senderType === 'Admin' &&
+                    !this.isClosed()
+                ) {
                     void this.markIncomingMessagesAsSeen([message]);
                 }
             });
 
-        // Receive Seen updates from SignalR.
         this.realtime.messagesSeen$
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe(event => {
@@ -111,7 +114,6 @@ export class UserChat implements OnInit, OnDestroy {
                 this.applyMessagesSeen(event);
             });
 
-        // Receive chat session updates.
         this.realtime.sessionUpdated$
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe(updatedSession => {
@@ -121,13 +123,28 @@ export class UserChat implements OnInit, OnDestroy {
                 }
 
                 this.session.set(updatedSession);
+
+                if (
+                    updatedSession.status === 'Closed' ||
+                    updatedSession.status === 'Expired'
+                ) {
+                    this.messageText.set('');
+
+                    void this.realtime
+                        .leaveSession(updatedSession.id)
+                        .catch(error => {
+                            console.error(
+                                'Failed to leave closed chat session:',
+                                error
+                            );
+                        });
+                }
             });
 
         this.loadSettings();
         this.loadCurrentSession();
     }
 
-    // Load chat settings.
     private loadSettings(): void {
 
         this.api.getSettings().subscribe({
@@ -145,7 +162,6 @@ export class UserChat implements OnInit, OnDestroy {
         });
     }
 
-    // Check whether the user already has an open session.
     private loadCurrentSession(): void {
 
         this.loading.set(true);
@@ -176,7 +192,6 @@ export class UserChat implements OnInit, OnDestroy {
         });
     }
 
-    // Open a new chat.
     async startChat(): Promise<void> {
 
         if (this.openingChat()) {
@@ -209,7 +224,6 @@ export class UserChat implements OnInit, OnDestroy {
         }
     }
 
-    // Connect to SignalR and load message history.
     private async activateSession(
         session: ChatSession
     ): Promise<void> {
@@ -220,16 +234,18 @@ export class UserChat implements OnInit, OnDestroy {
 
         try {
 
-            // Join the chat group first.
-            await this.realtime.joinSession(session.id);
+            const sessionIsClosed =
+                session.status === 'Closed' ||
+                session.status === 'Expired';
 
-            // Then load message history.
+            if (!sessionIsClosed) {
+                await this.realtime.joinSession(session.id);
+            }
+
             const history = await firstValueFrom(
                 this.api.getMessages(session.id)
             );
 
-            // Merge history with messages received while loading.
-            // Preserve Seen state if either copy already has it.
             const byId = new Map<string, ChatMessage>();
 
             for (const message of history) {
@@ -267,8 +283,9 @@ export class UserChat implements OnInit, OnDestroy {
 
             this.messages.set(sortedMessages);
 
-            // Mark previously received Admin messages as seen.
-            await this.markIncomingMessagesAsSeen(sortedMessages);
+            if (!this.isClosed()) {
+                await this.markIncomingMessagesAsSeen(sortedMessages);
+            }
 
         } catch (error) {
 
@@ -285,14 +302,13 @@ export class UserChat implements OnInit, OnDestroy {
         }
     }
 
-    // Mark incoming Admin messages as seen.
     private async markIncomingMessagesAsSeen(
         messages: ChatMessage[]
     ): Promise<void> {
 
         const sessionId = this.session()?.id;
 
-        if (!sessionId) {
+        if (!sessionId || this.isClosed()) {
             return;
         }
 
@@ -309,7 +325,6 @@ export class UserChat implements OnInit, OnDestroy {
             return;
         }
 
-        // Register pending messages before invoking SignalR.
         ids.forEach(id => this.pendingSeenMessageIds.add(id));
 
         try {
@@ -332,7 +347,6 @@ export class UserChat implements OnInit, OnDestroy {
         }
     }
 
-    // Apply Seen updates to the local message list.
     private applyMessagesSeen(event: MessagesSeenEvent): void {
 
         if (
@@ -360,8 +374,11 @@ export class UserChat implements OnInit, OnDestroy {
         );
     }
 
-    // Update message input.
     onMessageInput(event: Event): void {
+
+        if (this.isClosed()) {
+            return;
+        }
 
         const input = event.target as HTMLTextAreaElement;
 
@@ -370,7 +387,6 @@ export class UserChat implements OnInit, OnDestroy {
         );
     }
 
-    // Enter sends, Shift + Enter creates a new line.
     onMessageKeydown(event: KeyboardEvent): void {
 
         if (event.key !== 'Enter' || event.shiftKey) {
@@ -382,13 +398,23 @@ export class UserChat implements OnInit, OnDestroy {
         void this.sendMessage();
     }
 
-    // Send text through SignalR.
     async sendMessage(): Promise<void> {
 
         const session = this.session();
         const content = this.messageText().trim();
 
         if (!session || !content || this.sending()) {
+            return;
+        }
+
+        if (
+            session.status === 'Closed' ||
+            session.status === 'Expired'
+        ) {
+            this.messageText.set('');
+            this.errorMessage.set(
+                'This conversation is no longer active.'
+            );
             return;
         }
 
@@ -411,7 +437,6 @@ export class UserChat implements OnInit, OnDestroy {
                 content
             );
 
-            // The message will be added through ReceiveMessage.
             this.messageText.set('');
 
         } catch (error) {
@@ -487,7 +512,6 @@ export class UserChat implements OnInit, OnDestroy {
         }
     }
 
-    // Add live messages without duplicates.
     private appendMessage(message: ChatMessage): void {
 
         this.messages.update(current => {
@@ -519,7 +543,6 @@ export class UserChat implements OnInit, OnDestroy {
         });
     }
 
-    // Handle API and SignalR errors.
     private getErrorMessage(error: unknown): string {
 
         if (error instanceof HttpErrorResponse) {
