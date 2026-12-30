@@ -2,7 +2,9 @@ using LiveChat.Api.Hubs;
 using LiveChat.Api.Presence;
 using LiveChat.Api.Workers;
 using LiveChat.Infrastructure;
+using LiveChat.Infrastructure.Persistence;
 using Microsoft.OpenApi;
+using Microsoft.EntityFrameworkCore;
 
 namespace LiveChat.Api
 {
@@ -47,12 +49,16 @@ namespace LiveChat.Api
             builder.Services.AddInfrastructure(builder.Configuration);
             builder.Services.AddHostedService<ChatSessionLifecycleWorker>();
 
+            var allowedOrigins = builder.Configuration
+                .GetSection("Cors:AllowedOrigins")
+                .Get<string[]>() ?? ["http://localhost:4200"];
+
             builder.Services.AddCors(options =>
             {
                 options.AddPolicy("AngularClient", policy =>
                 {
                     policy
-                        .WithOrigins("http://localhost:4200")
+                        .WithOrigins(allowedOrigins)
                         .AllowAnyHeader()
                         .AllowAnyMethod()
                         .AllowCredentials();
@@ -60,6 +66,14 @@ namespace LiveChat.Api
             });
             builder.Services.AddSingleton<IOnlineUsersTracker, InMemoryOnlineUsersTracker>();
             var app = builder.Build();
+
+            if (builder.Configuration.GetValue<bool>("Database:ApplyMigrations"))
+            {
+                using var scope = app.Services.CreateScope();
+                var dbContext = scope.ServiceProvider
+                    .GetRequiredService<ApplicationDbContext>();
+                dbContext.Database.Migrate();
+            }
 
             if (app.Environment.IsDevelopment())
             {

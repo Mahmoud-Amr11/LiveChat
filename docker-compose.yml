@@ -1,0 +1,59 @@
+services:
+  db:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in .env}
+    volumes:
+      - sql_data:/var/opt/mssql
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$${MSSQL_SA_PASSWORD}" -Q "SELECT 1" -C -b
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    restart: unless-stopped
+
+  api:
+    image: mahmoudamr2/livechat-api:latest
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__DefaultConnection: Server=db,1433;Database=LiveChatDb;User Id=sa;Password=${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in .env};Encrypt=False;TrustServerCertificate=True
+      Database__ApplyMigrations: "true"
+      Jwt__Issuer: LiveChat
+      Jwt__Audience: LiveChatClient
+      Jwt__SecretKey: ${JWT_SECRET_KEY:?Set JWT_SECRET_KEY in .env}
+      Jwt__AccessTokenMinutes: ${JWT_ACCESS_TOKEN_MINUTES:-60}
+      AdminBootstrap__Email: ${ADMIN_EMAIL:?Set ADMIN_EMAIL in .env}
+      AdminBootstrap__Password: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env}
+      AdminBootstrap__DisplayName: ${ADMIN_DISPLAY_NAME:-LiveChat Admin}
+      Cors__AllowedOrigins__0: ${CLIENT_ORIGIN:-http://localhost:8080}
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - chat_attachments:/app/App_Data/ChatAttachments
+    expose:
+      - "8080"
+    restart: unless-stopped
+
+  client:
+    image: mahmoudamr2/livechat-client:latest
+    build:
+      context: ./client/live-chat-client
+      dockerfile: Dockerfile
+    ports:
+      - "${CLIENT_PORT:-8080}:80"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  sql_data:
+  chat_attachments:

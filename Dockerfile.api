@@ -1,0 +1,18 @@
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+WORKDIR /src
+
+COPY src/LiveChat.Api/LiveChat.Api.csproj src/LiveChat.Api/
+COPY src/LiveChat.Application/LiveChat.Application.csproj src/LiveChat.Application/
+COPY src/LiveChat.Domain/LiveChat.Domain.csproj src/LiveChat.Domain/
+COPY src/LiveChat.Infrastructure/LiveChat.Infrastructure.csproj src/LiveChat.Infrastructure/
+RUN dotnet restore src/LiveChat.Api/LiveChat.Api.csproj
+
+COPY src/ src/
+RUN dotnet publish src/LiveChat.Api/LiveChat.Api.csproj -c Release -o /app/publish /p:UseAppHost=false
+
+FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+WORKDIR /app
+COPY --from=build /app/publish .
+EXPOSE 8080
+ENV ASPNETCORE_URLS=http://+:8080
+ENTRYPOINT ["dotnet", "LiveChat.Api.dll"]
