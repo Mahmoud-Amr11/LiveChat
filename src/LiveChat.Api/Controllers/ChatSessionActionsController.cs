@@ -4,86 +4,66 @@ using LiveChat.Application.ChatSessions.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
-using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 
 namespace LiveChat.Api.Controllers
 {
     [ApiController]
     [Route("api/chat-sessions")]
-    [Authorize(Roles = AppRoles.Admin)]
+    [Authorize]
     public class ChatSessionActionsController : ControllerBase
     {
-        private readonly IChatSessionClosureService _closureService;
+        private readonly IChatSessionLifecycleService _lifecycleService;
         private readonly IHubContext<ChatHub> _hubContext;
 
         public ChatSessionActionsController(
-            IChatSessionClosureService closureService,
+            IChatSessionLifecycleService lifecycleService,
             IHubContext<ChatHub> hubContext)
         {
-            _closureService = closureService;
+            _lifecycleService = lifecycleService;
             _hubContext = hubContext;
         }
 
         [HttpPut("{id:guid}/close")]
-        public async Task<ActionResult> Close(
+        [Authorize(Roles = AppRoles.Admin)]
+        public async Task<IActionResult> CloseSession(
             Guid id,
             CancellationToken cancellationToken)
         {
-            var subject = User.FindFirstValue(
-                JwtRegisteredClaimNames.Sub);
+            var adminIdValue =
+                User.FindFirstValue("sub") ??
+                User.FindFirstValue(ClaimTypes.NameIdentifier);
 
-            if (!Guid.TryParse(subject, out var adminId))
+            if (!Guid.TryParse(adminIdValue, out var adminId))
             {
                 return Unauthorized();
             }
 
-            try
+            var session = await _lifecycleService.CloseByAdminAsync(
+                id,
+                adminId,
+                cancellationToken);
+
+            if (session is null)
             {
-                var session = await _closureService.CloseByAdminAsync(
-                    id,
-                    adminId,
+                return NotFound();
+            }
+
+            await _hubContext.Clients
+                .Group(ChatHub.GetSessionGroupName(id))
+                .SendAsync(
+                    "ChatSessionUpdated",
+                    session,
                     cancellationToken);
 
-                if (session is null)
-                {
-                    return NotFound(new
-                    {
-                        Errors = new[]
-                        {
-                            "Chat session was not found."
-                        }
-                    });
-                }
+            await _hubContext.Clients
+                .Group(ChatHub.AdminsGroupName)
+                .SendAsync(
+                    "ChatSessionUpdated",
+                    session,
+                    cancellationToken);
 
-
-                await _hubContext.Clients
-                    .Group(ChatHub.GetSessionGroupName(id))
-                    .SendAsync(
-                        "ChatSessionUpdated",
-                        session,
-                        cancellationToken);
-
-                await _hubContext.Clients
-                    .Group(ChatHub.AdminsGroupName)
-                    .SendAsync(
-                        "ChatSessionUpdated",
-                        session,
-                        cancellationToken);
-
-                return Ok(session);
-            }
-            catch (UnauthorizedAccessException)
-            {
-                return Forbid();
-            }
-            catch (InvalidOperationException ex)
-            {
-                return Conflict(new
-                {
-                    Errors = new[] { ex.Message }
-                });
-            }
+            return Ok(session);
         }
     }
 }

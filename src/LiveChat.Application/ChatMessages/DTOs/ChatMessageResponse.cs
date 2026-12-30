@@ -1,5 +1,4 @@
-﻿
-namespace LiveChat.Application.ChatMessages.DTOs
+﻿namespace LiveChat.Application.ChatMessages.DTOs
 {
     public class ChatMessageResponse
     {
@@ -21,5 +20,8 @@ namespace LiveChat.Application.ChatMessages.DTOs
 
         public string DeliveryStatus =>
             SeenAtUtc.HasValue ? "Seen" : "Sent";
+
+        public IReadOnlyCollection<ChatAttachmentResponse> Attachments
+        { get; set; } = Array.Empty<ChatAttachmentResponse>();
     }
 }

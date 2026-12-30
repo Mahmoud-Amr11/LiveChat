@@ -7,6 +7,7 @@ using LiveChat.Infrastructure.Identity;
 using LiveChat.Infrastructure.Persistence;
 using LiveChat.Infrastructure.Security;
 using LiveChat.Infrastructure.Services;
+using LiveChat.Infrastructure.Storage;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -36,7 +37,8 @@ namespace LiveChat.Infrastructure
             services.AddScoped<IChatSessionService, ChatSessionService>();
             services.AddScoped<IChatSessionClosureService, ChatSessionClosureService>();
             services.AddScoped<IChatSessionLifecycleService, ChatSessionLifecycleService>();
-
+            services.AddScoped<IChatAttachmentService, ChatAttachmentService>();
+            services.AddScoped<IChatAttachmentStorage, LocalChatAttachmentStorage>();
             return services;
         }
 
